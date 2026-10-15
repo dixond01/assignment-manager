@@ -3,3 +3,5 @@ config.json
 # Your checkmarks, notes, manual items, and synced cache
 data/
 node_modules/
+# Simulated user study: test copy, personas, runs, and reports (kept local)
+/study/
