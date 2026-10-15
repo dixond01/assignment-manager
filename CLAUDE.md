@@ -7,6 +7,7 @@ A local-only web app that pulls a student's assignments from Canvas and other iC
 - **Never commit `config.json` or `data/`** (both gitignored). `config.json` holds the user's **Canvas API token** and private iCal feed URLs. Before every commit, scan staged files for secrets:
   `git grep --cached -n -i -E 'feeds/calendars/user_[0-9]|iCalFeed\.php\?|courseID=|[0-9]{4,5}~[A-Za-z0-9]{20,}' -- ':!CLAUDE.md'` (exit 1 = clean; this file is excluded because it contains the pattern).
 - **Commit only when asked.** End commit messages with the Co-Authored-By trailer.
+- **Never run `git clean` with `-x` or `-X`** (for example `git clean -fdx`). It deletes ignored files, which includes `study/`: a local-only simulated user study with its own git repo and history, kept out of this repo by `.gitignore`. Plain `git clean -fd` leaves it alone.
 - **Zero dependencies, no build step.** Plain Node standard library on the server; plain HTML/CSS/JS in `public/`. Don't add npm packages.
 - **Keep it school-neutral.** No school names, URLs, or course names in code, defaults, placeholders, or docs.
 
