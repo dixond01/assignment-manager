@@ -73,6 +73,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 button.danger { color: var(--danger); }
+button:disabled { opacity: 0.5; cursor: default; }
 
 .spacer { flex: 1; }
 
@@ -234,6 +235,10 @@ main { padding: 0 16px 24px; }
 .card.done .title { text-decoration: line-through; color: var(--muted); }
 .card.done { opacity: 0.65; background: var(--done-bg); }
 .card.hidden-item { opacity: 0.4; border-style: dashed; }
+/* Dimmed (done/hidden) cards come back to full strength while focused, so the focus ring is clear. */
+.card.done:focus-within, .card.hidden-item:focus-within { opacity: 1; }
+.card .title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.card .unhide-btn { padding: 0 6px; font-size: 11px; border-radius: 10px; line-height: 1.5; }
 
 .badge { font-size: 11px; padding: 0 6px; border-radius: 10px; background: var(--surface-2); }
 .badge.missing, .badge.overdue { color: var(--danger); }
@@ -295,6 +300,20 @@ legend { font-weight: 600; padding: 0 4px; }
 .cleared-row .body { flex: 1; min-width: 0; }
 .cleared-row .title { font-weight: 500; overflow-wrap: anywhere; }
 .cleared-row .meta { font-size: 12px; color: var(--muted); }
+.cleared-head { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.cleared-head h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.cleared-head button { padding: 2px 10px; font-size: 12px; }
+
+/* ⓘ info buttons and their shared floating tip (app.js infoTip). */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.info-btn { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-left: 4px; padding: 0; border: none; border-radius: 50%; background: none; color: var(--muted); font-size: 13px; line-height: 1; vertical-align: middle; cursor: help; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.info-btn:hover { background: var(--surface-2); color: var(--text); }
+.info-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tip-pop { position: fixed; z-index: 60; max-width: 300px; padding: 8px 10px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); font-size: 12px; font-weight: 400; line-height: 1.45; white-space: normal; text-align: left; pointer-events: none; }
+dialog .tip-pop { position: fixed; }
+.pager-info { position: absolute; left: 0; }
+.list-info { margin-left: 2px; }
+.save-reason { align-self: center; }
 
 /* ---------- themes ---------- */
 
@@ -552,7 +571,24 @@ body.view-time .assignments-only { display: none !important; }
 .tile .sub { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
 .tile .sub b { color: var(--text); font-weight: 500; }
 
-.table-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: auto; }
+.table-wrap { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+/* Classes scroll sideways (people may have many); the Week column stays put. Focused boxes scroll into
+   view clear of it. */
+.table-scroll { overflow-x: auto; scroll-padding-left: var(--sticky-w, 150px); }
+.weeks th:first-child, .weeks td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: inset -1px 0 var(--border); }
+/* Scroll signifier: an edge fade and ‹ › buttons, only while more classes are off that side. */
+.table-wrap::before, .table-wrap::after { content: ""; position: absolute; top: 0; bottom: 0; width: 36px; pointer-events: none; opacity: 0; transition: opacity 0.15s; z-index: 2; }
+.table-wrap::before { left: var(--sticky-w, 150px); background: linear-gradient(to right, var(--surface), transparent); }
+.table-wrap::after { right: 0; background: linear-gradient(to left, var(--surface), transparent); }
+.table-wrap.more-left::before, .table-wrap.more-right::after { opacity: 1; }
+.scroll-btn { position: absolute; top: 50%; transform: translateY(-50%); z-index: 3; display: none; width: 28px; height: 28px; padding: 0; border-radius: 50%; font-size: 17px; line-height: 1; box-shadow: 0 2px 6px rgb(0 0 0 / 0.18); }
+.scroll-btn.left { left: calc(var(--sticky-w, 150px) + 6px); }
+.scroll-btn.right { right: 6px; }
+.table-wrap.more-left .scroll-btn.left, .table-wrap.more-right .scroll-btn.right { display: block; }
+.weeks .set-mark { position: relative; color: var(--accent); font-size: 11px; margin-right: 4px; cursor: help; }
+.weeks .week-input::placeholder { color: var(--muted); }
+.link-btn { display: block; margin: 2px 0 0 auto; padding: 0; border: none; background: none; color: var(--accent); font-size: 11px; text-decoration: underline; cursor: pointer; }
+.link-btn:hover { background: none; }
 table.weeks { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 .weeks th, .weeks td { padding: 6px 12px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
 .weeks th:first-child, .weeks td:first-child { text-align: left; }
@@ -568,7 +604,6 @@ table.weeks { border-collapse: collapse; width: 100%; font-variant-numeric: tabu
 .weeks td.editable:hover { box-shadow: inset 0 0 0 1px var(--border); }
 .weeks .week-input { width: 64px; text-align: right; font: inherit; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--field); color: var(--text); }
 .weeks .week-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-.weeks .week-input.skipped { color: var(--muted); text-decoration: line-through; }
 .weeks td.cell-edit .hint { display: block; font-size: 11px; color: var(--muted); white-space: normal; max-width: 220px; margin-left: auto; }
 .weeks td.cell-edit .hint.error { color: var(--warn); }
 .weeks td.edit-cell.changed .week-input { border-color: var(--accent); }
@@ -576,7 +611,8 @@ table.weeks { border-collapse: collapse; width: 100%; font-variant-numeric: tabu
 .table-wrap.editing tbody tr { cursor: default; }
 .table-wrap.editing tbody tr:hover td { background: none; }
 .table-wrap.editing tbody tr.current td { background: var(--today); }
-.edit-banner { padding: 8px 12px; font-size: 12.5px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.table-wrap.editing tbody tr:not(.current):hover td:first-child { background: var(--surface); }
+.edit-banner { display: flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 12.5px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .weeks .row-actions button { padding: 2px 8px; font-size: 12px; margin-left: 4px; }
 /* Counts / Skipped switch on 0 h weeks in edit mode */
 /* Each class's label, switch and box sit together at the right of its column; the padding keeps the
@@ -649,6 +685,11 @@ table.weeks { border-collapse: collapse; width: 100%; font-variant-numeric: tabu
 .dp-field:hover { background-color: var(--surface-2); }
 .dp-field.dp-empty { color: var(--muted); }
 .log-popover .dp-field { flex: 1; padding-top: 4px; padding-bottom: 4px; }
+/* Typing on a date field opens this box in its place (date-picker.js startTyping). */
+.dp-type { display: block; width: 100%; min-width: 0; padding: 6px 8px; background: var(--field); border: 1px solid var(--accent); border-radius: 6px; color: var(--text); outline: none; box-shadow: 0 0 0 1px var(--accent); }
+.log-popover .dp-type { flex: 1; padding-top: 4px; padding-bottom: 4px; }
+.dp-msg { display: block; font-size: 12px; }
+.log-popover .dp-msg { position: absolute; margin-top: 34px; }
 
 .dp-root {
   position: fixed;

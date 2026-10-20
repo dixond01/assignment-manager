@@ -581,6 +581,10 @@ async function handleApi(req, res, url) {
     for (const key of ['canvasBaseUrl', 'canvasFeedUrl', 'calendarFeedUrls', 'semesterStart', 'semesterEnd']) {
       if (typeof body[key] === 'string') config[key] = body[key].trim();
     }
+    // An end before the start would filter out every assignment.
+    if (config.semesterStart && config.semesterEnd && config.semesterEnd < config.semesterStart) {
+      return send(res, 400, { error: 'The semester end date is before its start date.' });
+    }
     if (body.courseNames && typeof body.courseNames === 'object') {
       config.courseNames = Object.fromEntries(
         Object.entries({ ...config.courseNames, ...body.courseNames })

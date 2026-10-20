@@ -6,7 +6,9 @@
 // (code reads and sets input.value as before), and a button showing the date takes its place. Browsers
 // treat date fields differently (Firefox opens its own picker on any click in one and won't focus a
 // read-only one), but a button behaves the same everywhere. Clicking the button (or Enter / Space /
-// Alt+Down) opens the calendar; choosing a day, Today, or Clear (only for fields that weren't required)
+// Alt+Down) opens the calendar; ArrowUp / ArrowDown on the button move the date a day (within min/max);
+// typing on it opens a small text box that takes M/D, M/D/YYYY, YYYY-MM-DD, "today" or "yesterday"
+// (Enter applies, Escape cancels). Choosing a day, Today, or Clear (only for fields that weren't required)
 // sets the value and fires 'input' and 'change'. Escape or clicking outside closes it unchanged.
 // The hidden input drops `required` (the browser can't point at a hidden field), so callers check for a
 // missing date themselves; the calendar never offers a day outside min/max.
@@ -195,13 +197,115 @@
     close(true);
   }
 
+  // ---------- keyboard: arrow steps and typed dates ----------
+
+  const allowedFor = (input, d) => !(parse(input.max) && d > parse(input.max)) && !(parse(input.min) && d < parse(input.min));
+
+  function setFieldValue(input, value) {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  // ±1 day; an empty field starts from today. Never leaves min/max.
+  function step(input, days) {
+    const today = new Date();
+    const base = parse(input.value);
+    let next = base ? addDays(base, days) : new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    if (!allowedFor(input, next)) {
+      if (base) return;
+      next = parse(input.max) && next > parse(input.max) ? parse(input.max) : parse(input.min);
+    }
+    setFieldValue(input, keyOf(next));
+  }
+
+  // "10/13", "10/13/2026", "2026-10-13", "today", "yesterday" -> { date } or { error }.
+  function parseTyped(text, input) {
+    const s = text.trim().toLowerCase();
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    let y, m, d;
+    let match;
+    if (s === 'today') [y, m, d] = [today.getFullYear(), today.getMonth() + 1, today.getDate()];
+    else if (s === 'yesterday') {
+      const t = addDays(today, -1);
+      [y, m, d] = [t.getFullYear(), t.getMonth() + 1, t.getDate()];
+    } else if ((match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s))) [y, m, d] = match.slice(1).map(Number);
+    else if ((match = /^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2}|\d{4}))?$/.exec(s))) {
+      [m, d] = [Number(match[1]), Number(match[2])];
+      y = match[3] ? Number(match[3]) + (match[3].length === 2 ? 2000 : 0) : today.getFullYear();
+    }
+    const date = y ? new Date(y, m - 1, d) : null;
+    if (!date || date.getMonth() !== m - 1 || date.getDate() !== d) return { error: 'Type a date like 10/13, 10/13/2026, or today.' };
+    const max = parse(input.max);
+    const min = parse(input.min);
+    if (max && date > max) return { error: `Choose ${fmt(input.max)} or earlier.` };
+    if (min && date < min) return { error: `Choose ${fmt(input.min)} or later.` };
+    return { date };
+  }
+
+  function startTyping(input, first) {
+    const { button, label } = fields.get(input);
+    close(false);
+    const box = document.createElement('input');
+    box.className = 'dp-type';
+    box.value = first;
+    box.placeholder = 'M/D or today';
+    box.setAttribute('aria-label', `${label}: type a date (M/D, M/D/YYYY, YYYY-MM-DD, today, yesterday)`);
+    const msg = document.createElement('small');
+    msg.className = 'dp-msg warning';
+    msg.setAttribute('role', 'alert');
+    msg.hidden = true;
+    button.hidden = true;
+    button.after(box, msg);
+    box.focus();
+    let ended = false;
+    const end = (refocus) => {
+      if (ended) return;
+      ended = true;
+      box.remove();
+      msg.remove();
+      button.hidden = false;
+      if (refocus) button.focus({ preventScroll: true });
+    };
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault(); // don't submit the form
+        e.stopPropagation();
+        const { date, error } = parseTyped(box.value, input);
+        if (error) {
+          msg.textContent = error;
+          msg.hidden = false;
+          return;
+        }
+        setFieldValue(input, keyOf(date));
+        end(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation(); // close only the text box, not the dialog around it
+        end(true);
+      }
+    });
+    box.addEventListener('input', (e) => {
+      e.stopPropagation(); // the form only hears about the date once it's applied
+      msg.hidden = true;
+    });
+    // Clicking away keeps a valid date and drops anything else.
+    box.addEventListener('blur', () => {
+      if (ended) return;
+      const { date } = parseTyped(box.value, input);
+      if (date) setFieldValue(input, keyOf(date));
+      end(false);
+    });
+  }
+
   function attach(input) {
     const label = input.getAttribute('aria-label') || input.labels?.[0]?.firstChild?.textContent?.trim() || 'Date';
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'dp-field';
     button.setAttribute('aria-haspopup', 'dialog');
-    fields.set(input, { button, required: input.required });
+    fields.set(input, { button, required: input.required, label });
     input.required = false;
     input.hidden = true;
     input.after(button);
@@ -239,6 +343,12 @@
         e.preventDefault();
         e.stopPropagation(); // close only the calendar, not the dialog or popover around it
         close(true);
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        step(input, e.key === 'ArrowUp' ? 1 : -1);
+      } else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        startTyping(input, e.key);
       }
     });
     // A click on the field's label (which targets the hidden input) opens it too.
