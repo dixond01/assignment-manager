@@ -17,6 +17,8 @@
     </script>
   </head>
   <body>
+    <!-- Shown only while focused: the first Tab stop jumps past the toolbar (app.js). -->
+    <a href="#main" id="skipLink" class="skip-link">Skip to assignments</a>
     <!-- Three groups: the middle one is centered on the bar, or gets its own row when it doesn't fit (app.js fitToolbar). -->
     <header class="toolbar">
       <div class="toolbar-left">
@@ -44,6 +46,8 @@
         <button type="button" id="themesBtn" class="icon-btn" aria-label="Themes" title="Themes">🎨</button>
         <button type="button" id="settingsBtn" class="icon-btn" aria-label="Settings" title="Settings">⚙</button>
       </div>
+      <!-- Edit weeks: a one-line key hint while focus is in the grid (app.js updateGridHint). -->
+      <div id="gridHint" class="grid-hint" aria-hidden="true" hidden></div>
     </header>
 
     <div id="stoppedBanner" class="banner" role="status" hidden>
@@ -125,7 +129,7 @@
     <!-- Hidden items: hidden overdue (Hide overdue) and hidden by you (Hide) -->
     <dialog id="clearedDialog">
       <form method="dialog" class="dialog-body">
-        <h2>Hidden assignments</h2>
+        <h2 id="clearedTitle" tabindex="-1">Hidden assignments</h2>
         <div id="clearedList" class="cleared-list"></div>
         <div class="dialog-actions">
           <button type="button" id="restoreAllBtn">Restore all</button>
@@ -245,7 +249,7 @@
         <div class="dialog-actions">
           <div class="spacer"></div>
           <button type="button" data-close>Cancel</button>
-          <button value="save" class="primary">Save &amp; sync</button>
+          <button value="save" class="primary" id="settingsSaveBtn">Save &amp; sync</button>
         </div>
         <small id="settingsError" class="warning" role="alert" hidden></small>
       </form>

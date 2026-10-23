@@ -73,7 +73,13 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 button.danger { color: var(--danger); }
-button:disabled { opacity: 0.5; cursor: default; }
+/* Disabled: the muted text color rather than fading, so the label stays readable (3:1) on any theme. */
+button:disabled { color: var(--muted); cursor: default; }
+button.primary:disabled { background: var(--surface-2); border-color: var(--border); color: var(--muted); }
+
+/* Skip link: the first Tab stop, shown only while focused. */
+.skip-link { position: absolute; left: 8px; top: -60px; z-index: 30; padding: 6px 12px; background: var(--surface); color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; }
+.skip-link:focus { top: 8px; }
 
 .spacer { flex: 1; }
 
@@ -115,7 +121,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 .pager .range { min-width: 190px; text-align: center; font-size: 17px; font-weight: 600; }
 .pager .range small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
 .pager .today { position: absolute; right: 0; }
-.pager .today:disabled { opacity: 0.5; cursor: default; }
 .pager .today:disabled:hover { background: var(--surface); }
 
 /* Sync result, bottom center for a few seconds. */
@@ -140,6 +145,8 @@ button:disabled { opacity: 0.5; cursor: default; }
   transition: opacity 0.3s;
 }
 .toast div { color: var(--muted); }
+.toast .toast-head { display: flex; align-items: center; gap: 12px; color: var(--text); }
+.toast .toast-action { margin-left: auto; padding: 2px 10px; font-size: 12px; font-weight: 600; color: var(--accent); }
 .toast .error { color: var(--danger); }
 .toast.leaving { opacity: 0; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
@@ -150,6 +157,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 .check { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
 
 .status { padding: 6px 16px 0; font-size: 12px; color: var(--muted); }
+/* Edit weeks' key hint, just under the toolbar while focus is in the grid. */
+.grid-hint { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); padding: 2px 12px; font-size: 12px; color: var(--muted); background: var(--surface); border: 1px solid var(--border); border-top: none; border-radius: 0 0 8px 8px; white-space: nowrap; pointer-events: none; }
 .status .error { color: var(--danger); }
 
 main { padding: 0 16px 24px; }
@@ -219,18 +228,40 @@ main { padding: 0 16px 24px; }
 .card .title:hover { text-decoration: underline; background: none; }
 .card .meta { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 8px; }
 .card { position: relative; }
-/* Log-time button: only visible while hovering or focused, so cards look unchanged otherwise. */
-.card .log-btn {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  padding: 1px 5px;
+/* Log time and Hide: visible while hovering or focused, so cards look unchanged otherwise. Hide also
+   always shows on Overdue cards, whose titles keep room for it. While both show, they sit on the card's
+   own background with a short fade, so a long title fades out under them instead of colliding. */
+.card .card-actions { position: absolute; top: 4px; right: 4px; display: flex; gap: 2px; padding-left: 14px; pointer-events: none; }
+.card .card-actions > * { pointer-events: auto; }
+.card:hover .card-actions, .card:focus-within .card-actions {
+  background: inherit;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 14px);
+  mask-image: linear-gradient(to right, transparent, #000 14px);
+}
+.card.overdue .title { padding-right: 24px; }
+.card .log-btn, .card .hide-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 4px;
   font-size: 12px;
-  line-height: 1.3;
+  line-height: 1;
   color: var(--muted);
   opacity: 0;
 }
-.card:hover .log-btn, .card:focus-within .log-btn { opacity: 1; }
+.card:hover :is(.log-btn, .hide-btn), .card:focus-within :is(.log-btn, .hide-btn), .card.overdue .hide-btn { opacity: 1; }
+/* An eye with a slash, drawn in the button's text color. */
+.card .hide-btn::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  --eye: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z'/%3E%3Ccircle cx='8' cy='8' r='2'/%3E%3Cpath d='M2.5 2l11 12'/%3E%3C/svg%3E");
+  -webkit-mask: var(--eye) center / contain no-repeat;
+  mask: var(--eye) center / contain no-repeat;
+}
+.card .hide-btn:hover { color: var(--text); }
 .card .time-chip { color: var(--accent); white-space: nowrap; }
 .card.done .title { text-decoration: line-through; color: var(--muted); }
 .card.done { opacity: 0.65; background: var(--done-bg); }
@@ -585,7 +616,8 @@ body.view-time .assignments-only { display: none !important; }
 .scroll-btn.left { left: calc(var(--sticky-w, 150px) + 6px); }
 .scroll-btn.right { right: 6px; }
 .table-wrap.more-left .scroll-btn.left, .table-wrap.more-right .scroll-btn.right { display: block; }
-.weeks .set-mark { position: relative; color: var(--accent); font-size: 11px; margin-right: 4px; cursor: help; }
+/* Hand-set empty week: a small dot in the cell's corner (padding = a bigger hover target for its tooltip). */
+.weeks .set-mark { position: absolute; top: 1px; right: 1px; width: 12px; height: 12px; padding: 3px; border-radius: 50%; background: var(--accent); background-clip: content-box; cursor: help; }
 .weeks .week-input::placeholder { color: var(--muted); }
 .link-btn { display: block; margin: 2px 0 0 auto; padding: 0; border: none; background: none; color: var(--accent); font-size: 11px; text-decoration: underline; cursor: pointer; }
 .link-btn:hover { background: none; }
@@ -604,8 +636,12 @@ table.weeks { border-collapse: collapse; width: 100%; font-variant-numeric: tabu
 .weeks td.editable:hover { box-shadow: inset 0 0 0 1px var(--border); }
 .weeks .week-input { width: 64px; text-align: right; font: inherit; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--field); color: var(--text); }
 .weeks .week-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-.weeks td.cell-edit .hint { display: block; font-size: 11px; color: var(--muted); white-space: normal; max-width: 220px; margin-left: auto; }
-.weeks td.cell-edit .hint.error { color: var(--warn); }
+/* The cell editor floats over its cell (app.js cellEditor), so columns keep their widths. */
+.weeks td.cell-edit { box-shadow: inset 0 0 0 2px var(--accent); }
+.weeks .cell-editor { position: absolute; top: 2px; right: 2px; z-index: 4; width: 210px; padding: 6px 8px; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.18); white-space: normal; cursor: default; }
+.weeks .cell-editor.up { top: auto; bottom: 2px; flex-direction: column-reverse; }
+.weeks .cell-editor .hint { display: block; font-size: 11px; color: var(--muted); text-align: right; }
+.weeks .cell-editor .hint.error { color: var(--warn); }
 .weeks td.edit-cell.changed .week-input { border-color: var(--accent); }
 .weeks .muted { color: var(--muted); }
 .table-wrap.editing tbody tr { cursor: default; }
@@ -689,6 +725,7 @@ table.weeks { border-collapse: collapse; width: 100%; font-variant-numeric: tabu
 .dp-type { display: block; width: 100%; min-width: 0; padding: 6px 8px; background: var(--field); border: 1px solid var(--accent); border-radius: 6px; color: var(--text); outline: none; box-shadow: 0 0 0 1px var(--accent); }
 .log-popover .dp-type { flex: 1; padding-top: 4px; padding-bottom: 4px; }
 .dp-msg { display: block; font-size: 12px; }
+.dp-type.dp-invalid { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); }
 .log-popover .dp-msg { position: absolute; margin-top: 34px; }
 
 .dp-root {

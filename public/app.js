@@ -135,25 +135,33 @@ async function load(refresh = false) {
   render();
   if (refresh) {
     const lines = statusLines();
-    showToast(lines.some((l) => l.error) ? 'Sync finished with errors' : 'Synced', lines);
+    if (lines.some((l) => l.error)) return showToast('Sync finished with errors', lines);
+    const { canvas, calendar } = state.sources;
+    const counts = [canvas && `${canvas.count} assignment${canvas.count === 1 ? '' : 's'} from Canvas`, calendar && `${calendar.count} from calendars`].filter(Boolean);
+    showToast(counts.length ? `Synced: ${counts.join(', ')}` : 'Synced', counts.length ? [] : [{ text: 'No sources connected yet.' }], { ms: 6000 });
   }
 }
 
 let toastTimer = null;
-function showToast(title, lines = []) {
+// action: an optional { label, onclick } button in the toast (e.g. Undo); ms: how long it stays.
+function showToast(title, lines = [], { action, ms } = {}) {
   const toast = $('#toast');
   const errors = lines.some((l) => l.error);
-  toast.replaceChildren(el('b', {}, title), ...lines.map((l) => el('div', { class: l.error ? 'error' : '' }, l.text)));
+  const hide = () => {
+    toast.classList.add('leaving');
+    toastTimer = setTimeout(() => (toast.hidden = true), 300);
+  };
+  const undo = () => {
+    clearTimeout(toastTimer);
+    toast.hidden = true;
+    action.onclick();
+  };
+  const button = action && el('button', { type: 'button', class: 'toast-action', onclick: undo }, action.label);
+  toast.replaceChildren(el('div', { class: 'toast-head' }, el('b', {}, title), button), ...lines.map((l) => el('div', { class: l.error ? 'error' : '' }, l.text)));
   toast.hidden = false;
   toast.classList.remove('leaving');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(
-    () => {
-      toast.classList.add('leaving');
-      toastTimer = setTimeout(() => (toast.hidden = true), 300);
-    },
-    errors ? 8000 : 4000,
-  );
+  toastTimer = setTimeout(hide, ms || (errors ? 8000 : action ? 6000 : 4000));
 }
 
 // A small ⓘ button whose explanation shows on hover or keyboard focus (one shared floating tip, so
@@ -303,6 +311,7 @@ async function patchItem(id, changes) {
 function render() {
   document.querySelectorAll('.segmented button').forEach((b) => b.setAttribute('aria-selected', b.dataset.view === state.view));
   document.body.classList.toggle('view-time', state.view === 'time');
+  $('#skipLink').textContent = state.view === 'time' ? 'Skip to the week table' : 'Skip to assignments';
   $('#showDone').checked = state.showDone;
   $('#showHidden').checked = state.showHidden;
   renderCourseFilter();
@@ -403,18 +412,35 @@ function renderClearedList() {
         el('div', { class: 'title' }, item.title),
         el('div', { class: 'meta' }, item.due ? `${item.course} · due ${fmtDay(new Date(item.due))}${item.allDay ? '' : ` ${fmtTime(new Date(item.due))}`}` : `${item.course} · no due date`),
       ),
-      el('button', { type: 'button', onclick: () => bulkUpdate(restore([item])) }, 'Restore'),
+      el('button', { type: 'button', class: 'restore-one', onclick: (e) => restoreItems(restore([item]), e.currentTarget, `Restored: ${item.title}`) }, 'Restore'),
     );
   const group = (title, items, restore, restoreLabel) =>
     items.length
       ? [
-          el('div', { class: 'cleared-head' }, el('h3', {}, `${title} (${items.length})`), el('div', { class: 'spacer' }), el('button', { type: 'button', onclick: () => bulkUpdate(restore(items)) }, restoreLabel)),
+          el(
+            'div',
+            { class: 'cleared-head' },
+            el('h3', {}, `${title} (${items.length})`),
+            el('div', { class: 'spacer' }),
+            el('button', { type: 'button', onclick: (e) => restoreItems(restore(items), e.currentTarget) }, restoreLabel),
+          ),
           ...items.map((item) => row(item, restore)),
         ]
       : [];
   const rows = [...group('Hidden overdue', overdue, restoreOverdue, 'Restore overdue'), ...group('Hidden by you', byYou, restoreHidden, 'Restore hidden by you')];
   $('#clearedList').replaceChildren(...(rows.length ? rows : [el('small', {}, 'Nothing hidden.')]));
   $('#restoreAllBtn').hidden = !rows.length;
+}
+
+// Restore from the Hidden dialog: a toast says what came back, and focus stays in the dialog (on the
+// Restore that took the row's place, or the dialog's heading once nothing is left).
+function restoreItems(changes, button, message) {
+  const restoreButtons = () => [...document.querySelectorAll('#clearedList .restore-one')];
+  const index = Math.max(0, restoreButtons().indexOf(button));
+  bulkUpdate(changes);
+  showToast(message || `Restored ${changes.length} item${changes.length === 1 ? '' : 's'}`);
+  const next = restoreButtons();
+  (next[Math.min(index, next.length - 1)] || $('#clearedTitle')).focus();
 }
 
 function renderCard(item, { showDate = false } = {}) {
@@ -435,29 +461,49 @@ function renderCard(item, { showDate = false } = {}) {
   ];
   const hidden = isHidden(item);
   if (hidden) meta.push(el('button', { type: 'button', class: 'unhide-btn', tabindex: -1, onclick: () => unhideItem(item) }, 'Unhide'));
-  // One tab stop per card (the title); its checkbox, ⏱ and Unhide join the tab order while focus is in the card.
-  const setInner = (card, on) => card.querySelectorAll('input, .log-btn, .unhide-btn').forEach((c) => (c.tabIndex = on ? 0 : -1));
+  // One tab stop per card (the title); its checkbox, ⏱, Hide and Unhide join the tab order while focus is in the card.
+  const setInner = (card, on) => card.querySelectorAll('input, .log-btn, .hide-btn, .unhide-btn').forEach((c) => (c.tabIndex = on ? 0 : -1));
   return el(
     'div',
     {
-      class: `card${item.done ? ' done' : ''}${hidden ? ' hidden-item' : ''}`,
+      class: `card${item.done ? ' done' : ''}${hidden ? ' hidden-item' : ''}${overdue && !hidden ? ' overdue' : ''}`,
       style: `--course: ${courseColorOf(item)}`,
       onfocusin: (e) => setInner(e.currentTarget, true),
       onfocusout: (e) => e.currentTarget.contains(e.relatedTarget) || setInner(e.currentTarget, false),
     },
     el('input', { type: 'checkbox', checked: item.done, tabindex: -1, title: 'Mark done', 'aria-label': `Done: ${item.title}`, onchange: (e) => patchItem(item.id, { done: e.target.checked }) }),
     el('div', { class: 'body' }, el('button', { type: 'button', class: 'title', 'data-focus': `item:${item.id}`, onclick: () => openDetail(item.id) }, item.title), el('div', { class: 'meta' }, meta)),
-    // Shown on hover/focus only, so checking an item off never asks about time.
-    el('button', { type: 'button', class: 'log-btn', tabindex: -1, title: 'Log time', 'aria-label': `Log time for ${item.title}`, onclick: (e) => openLogPopover(item, e.currentTarget) }, '⏱'),
+    // ⏱ shows on hover/focus only, so checking an item off never asks about time. Hide is always shown on
+    // Overdue cards (where people look for it), otherwise on hover/focus.
+    el(
+      'div',
+      { class: 'card-actions' },
+      el('button', { type: 'button', class: 'log-btn', tabindex: -1, title: 'Log time', 'aria-label': `Log time for ${item.title}`, onclick: (e) => openLogPopover(item, e.currentTarget) }, '⏱'),
+      !hidden && el('button', { type: 'button', class: 'hide-btn', tabindex: -1, title: 'Hide', 'aria-label': `Hide ${item.title}`, onclick: () => hideItem(item) }),
+    ),
   );
 }
 
-function unhideItem(item) {
+// Hide one item (a card's Hide button or the details dialog). Its card goes away unless Show hidden is
+// on, so focus moves to the next card; the toast's Undo brings it back.
+function hideItem(item) {
+  if (item.hidden) return; // a second click on a card that's already going
+  swallowInput(); // a double click mustn't hide the card that moves up under the pointer
+  const titles = [...document.querySelectorAll('#main .card .title')];
+  const index = titles.findIndex((t) => t.dataset.focus === `item:${item.id}`);
+  const neighbor = (titles[index + 1] || titles[index - 1])?.dataset.focus;
+  const hadFocus = document.activeElement?.closest?.('.card') || $('#detailDialog').open;
+  patchItem(item.id, { hidden: true });
+  if (hadFocus || state.showHidden) setTimeout(() => document.querySelector(`[data-focus="${CSS.escape(state.showHidden ? `item:${item.id}` : neighbor || '')}"]`)?.focus());
+  showToast(`Hidden: ${item.title}`, [], { action: { label: 'Undo', onclick: () => unhideItem(item, 'Restored') } });
+}
+
+function unhideItem(item, verb = 'Unhid') {
   const change = { id: item.id };
   if (item.hidden) change.hidden = false;
   if (item.dismissed) change.dismissed = false;
   bulkUpdate([change]);
-  showToast(`Unhid “${item.title}”`);
+  showToast(verb === 'Unhid' ? `Unhid “${item.title}”` : `${verb}: ${item.title}`);
   focusItem(item.id);
 }
 
@@ -488,7 +534,9 @@ function moveCardFocus(e) {
 }
 
 const CARD_KEYS =
-  '↑ ↓ move between assignments (← → between days in the Week view), Home / End jump to the first or last. Tab and Shift+Tab reach a focused card’s ⏱ Log time and checkbox. Outside a card, ← → change the week.';
+  '↑ ↓ move between assignments (← → between days in the Week view), Home / End jump to the first or last. Tab and Shift+Tab reach a focused card’s checkbox, ⏱ Log time and Hide. Escape goes back to the toolbar. Outside a card, ← → change the week.';
+const OVERDUE_INFO =
+  'Overdue: past its due date and not checked off. Hide (the eye on a card) or Hide overdue moves items to Hidden in the toolbar, where you can restore them.';
 
 // weeks: how many weeks to move, or 0 for the current week.
 function shiftWeek(weeks) {
@@ -562,7 +610,11 @@ function renderList() {
         el('div', { class: 'items' }, list.map((i) => renderCard(i, { showDate: true }))),
       ),
     );
-  if (sections.length) sections[0].querySelector('h2').append(el('span', { class: 'list-info' }, infoTip(CARD_KEYS, 'Keyboard keys')));
+  if (sections.length) {
+    const overdueFirst = Boolean(groups.Overdue.length);
+    const text = overdueFirst ? `${OVERDUE_INFO} Keys: ${CARD_KEYS}` : CARD_KEYS;
+    sections[0].querySelector('h2').append(el('span', { class: 'list-info' }, infoTip(text, overdueFirst ? 'About Overdue and keyboard keys' : 'Keyboard keys')));
+  }
   return el('div', { class: 'list-view' }, sections.length ? sections : el('div', { class: 'empty' }, 'Nothing to show. 🎉'));
 }
 
@@ -618,16 +670,13 @@ $('#detailDialog').addEventListener('close', saveNotes);
 $('#detailHide').addEventListener('click', () => {
   const item = state.items.find((i) => i.id === state.detailId);
   if (!item || !$('#detailDialog').open) return; // a second click after it closed
+  if (isHidden(item)) {
+    $('#detailDialog').close();
+    swallowInput(); // a double click mustn't open the card that's now under the pointer
+    return unhideItem(item);
+  }
+  hideItem(item); // while the dialog is still open, so focus goes to the next card
   $('#detailDialog').close();
-  swallowInput(); // a double click mustn't open the card that's now under the pointer
-  if (isHidden(item)) return unhideItem(item);
-  // Its card goes away (unless Show hidden is on): focus the next one instead.
-  const titles = [...document.querySelectorAll('#main .card .title')];
-  const index = titles.findIndex((t) => t.dataset.focus === `item:${item.id}`);
-  const neighbor = (titles[index + 1] || titles[index - 1])?.dataset.focus;
-  patchItem(item.id, { hidden: true });
-  setTimeout(() => document.querySelector(`[data-focus="${CSS.escape(state.showHidden ? `item:${item.id}` : neighbor || '')}"]`)?.focus());
-  showToast(`Hid “${item.title}”`, [{ text: 'Find it under Hidden in the toolbar.' }]);
 });
 $('#detailDelete').addEventListener('click', async () => {
   if (!confirm('Delete this assignment?')) return;
@@ -738,8 +787,24 @@ async function openSettings() {
   $('#semesterError').hidden = true;
   $('#settingsError').hidden = true;
   markClean($('#settingsForm'));
+  syncSnapshot = sourceSettings();
+  updateSettingsSaveLabel();
   showDialog($('#settingsDialog'));
 }
+
+// Only source and semester changes need a sync; renaming or recoloring courses just saves.
+const SYNC_KEYS = ['canvasBaseUrl', 'canvasToken', 'canvasFeedUrl', 'calendarFeedUrls', 'semesterStart', 'semesterEnd'];
+let syncSnapshot = '';
+const sourceSettings = () => {
+  const form = $('#settingsForm').elements;
+  return JSON.stringify([...SYNC_KEYS.map((key) => form[key].value.trim()), form.clearCanvasToken.checked]);
+};
+const needsSync = () => sourceSettings() !== syncSnapshot;
+function updateSettingsSaveLabel() {
+  $('#settingsSaveBtn').textContent = needsSync() ? 'Save & sync' : 'Save';
+}
+$('#settingsForm').addEventListener('input', updateSettingsSaveLabel);
+$('#settingsForm').addEventListener('change', updateSettingsSaveLabel);
 
 // One grid row per course: original name, display-name box, color picker, reset-to-automatic.
 function courseRow(original, config) {
@@ -800,6 +865,7 @@ $('#settingsForm').addEventListener('submit', (e) => {
   body.courseColors = Object.fromEntries(
     [...document.querySelectorAll('#courseNames .course-color')].map((input) => [input.dataset.original, input.dataset.custom ? input.value : '']),
   );
+  const sync = needsSync();
   once(settingsSaving, e.submitter, async () => {
     try {
       await api('/api/config', { method: 'PUT', body });
@@ -810,7 +876,9 @@ $('#settingsForm').addEventListener('submit', (e) => {
     }
     $('#settingsDialog').close();
     swallowInput();
-    load(true);
+    if (sync) return load(true);
+    await load();
+    showToast('Saved settings');
   });
 });
 $('#settingsForm').addEventListener('input', () => ($('#semesterError').hidden = $('#settingsError').hidden = true));
@@ -871,7 +939,16 @@ async function switchTheme(id) {
   Object.assign(themeState, await api('/api/active-theme', { method: 'PUT', body: { id } }));
 }
 
+// The Active label is the primary color when it reads on the badge (4.5:1), otherwise the text color.
+function activeBadgeColor() {
+  const vars = getComputedStyle($('#themesDialog'));
+  const [accent, badge] = ['--accent', '--surface-2'].map((name) => vars.getPropertyValue(name).trim());
+  if (!ThemeCore.isHex(accent) || !ThemeCore.isHex(badge)) return '';
+  return ThemeCore.contrast(accent, badge) >= 4.5 ? 'var(--accent)' : 'var(--text)';
+}
+
 function renderThemeList() {
+  const badgeColor = activeBadgeColor();
   $('#themeList').replaceChildren(
     ...themeState.themes.map((theme) => {
       const colors = ThemeCore.resolveColors(theme, prefersDark.matches);
@@ -897,7 +974,7 @@ function renderThemeList() {
           theme.name,
           el('small', {}, theme.id === 'system' ? 'Built in · follows Windows light/dark' : theme.builtIn ? 'Built in' : 'Your theme'),
         ),
-        active && el('span', { class: 'badge active-badge' }, 'Active'),
+        active && el('span', { class: 'badge active-badge', style: badgeColor && `color: ${badgeColor}` }, 'Active'),
         action('Duplicate', () => openThemeEditor({ name: `${theme.name} copy`, colors: { ...colors } })),
         !theme.builtIn && action('Edit', () => openThemeEditor(theme)),
         !theme.builtIn &&
@@ -1145,7 +1222,10 @@ function openLogPopover(item, anchor) {
       if (markDone.checked) patchItem(item.id, { done: true });
       close();
       swallowInput();
-      showToast(`Logged ${fmtDuration(total)} · ${item.course} · ${fmtDay(parseDateKey(date.value))}`, markDone.checked ? [{ text: 'Marked as done' }] : []);
+      showToast(`Logged ${fmtDuration(total)} for “${item.title}”`, [
+        { text: `${item.course} · ${fmtDay(parseDateKey(date.value))}` },
+        ...(markDone.checked ? [{ text: 'Marked as done' }] : []),
+      ]);
     } catch (err) {
       error.textContent = err.message;
       error.hidden = false;
@@ -1318,14 +1398,18 @@ for (const type of ['pointerup', 'pointercancel', 'mouseup', 'click', 'keydown']
 // Redraw, keeping focus on the same table input or switch (edit mode redraws after every change).
 function renderKeepingFocus() {
   const run = () => {
-    const key = document.activeElement?.dataset?.key;
+    const { key, nav, focus } = document.activeElement?.dataset || {};
     render();
-    if (!key) return;
-    // A switch that went away (its week now has time) hands focus to its box.
+    // A switch that went away (its week now has time) hands focus to its box; a row button that's now
+    // disabled hands it to its neighbor in the grid.
     const find = (k) => document.querySelector(`#main [data-key="${CSS.escape(k)}"]`);
-    const target = find(key) || (key.startsWith('switch|') && find(key.slice(7)));
-    target?.focus();
-    target?.select?.();
+    let target = key && (find(key) || (key.startsWith('switch|') && find(key.slice(7))));
+    const wrap = document.querySelector('#main .table-wrap.editing');
+    if ((!target || target.disabled) && nav && wrap) target = gridCell(wrap, nav);
+    if (!target && focus) target = document.querySelector(`#main [data-focus="${CSS.escape(focus)}"]`);
+    if (!target || target.disabled) return;
+    target.focus();
+    target.select?.();
   };
   if (pointerIsDown) {
     afterPointer.push(run);
@@ -1441,6 +1525,7 @@ function finishTimeEdit() {
   $('#reviewError').hidden = true;
   renderReview();
   showDialog($('#reviewDialog'), 'editweeks');
+  $('#reviewForm button[value="save"]').focus(); // not a row's ×, which a quick Enter would trigger
 }
 
 // A typed total in edit mode. Lower than what's logged isn't allowed; equal (or blank) drops the change.
@@ -1475,14 +1560,19 @@ function setEditCount(week, course, count, table) {
 let pendingEditCommit = null;
 document.addEventListener('pointerdown', (e) => pendingEditCommit && e.target !== pendingEditCommit.input && pendingEditCommit(), true);
 
-// Arrow keys in the edit grid. Every box and switch has data-nav="row,column,part" (part 0 = switch, 1 = box).
+// Arrow keys in the edit grid. Every box, switch and row button has data-nav="row,column,part" (part 0 =
+// switch, 1 = box; the last column holds Count all = 0 and Skip all = 1, when they're enabled).
+const navPos = (node) => node.dataset.nav.split(',').map(Number);
 function moveInEditGrid(from, key) {
-  const [r, c, p] = from.dataset.nav.split(',').map(Number);
-  const at = (row, col, part) => document.querySelector(`#main [data-nav="${row},${col},${part}"]`);
+  const [r, c, p] = navPos(from);
+  const navs = [...document.querySelectorAll('#main [data-nav]')];
+  const at = (row, col, part) => navs.find((n) => n.dataset.nav === `${row},${col},${part}`);
   let next = null;
   if (key === 'ArrowUp' || key === 'ArrowDown') {
-    const row = r + (key === 'ArrowUp' ? -1 : 1);
-    next = at(row, c, p) || at(row, c, 1 - p);
+    // The nearest row with something in this column (rows without row buttons are skipped over).
+    const step = key === 'ArrowUp' ? -1 : 1;
+    const last = Math.max(...navs.map((n) => navPos(n)[0]));
+    for (let row = r + step; row >= 0 && row <= last && !next; row += step) next = at(row, c, p) || at(row, c, 1 - p);
   } else {
     const inRow = [...document.querySelectorAll(`#main [data-nav^="${r},"]`)].sort((a, b) => {
       const [, ca, pa] = a.dataset.nav.split(',').map(Number);
@@ -1497,10 +1587,83 @@ function moveInEditGrid(from, key) {
   return true;
 }
 
+// The edit grid is one Tab stop (roving tabindex): only the last-focused cell, or the first, has tabindex 0.
+// nav: that cell's data-nav; a switch that went away hands over to its box.
+function gridCell(root, nav) {
+  const cells = [...root.querySelectorAll('[data-nav]')];
+  if (!nav) return cells[0];
+  const [r, c, p] = nav.split(',').map(Number);
+  const find = (want) => cells.find((n) => n.dataset.nav === want);
+  return find(nav) || find(`${r},${c},${1 - p}`) || cells.find((n) => navPos(n)[0] === r) || cells[0];
+}
+function setGridTabStop(root, nav) {
+  const pick = gridCell(root, nav);
+  for (const n of root.querySelectorAll('[data-nav]')) n.tabIndex = n === pick ? 0 : -1;
+}
+
+// Tab order around the edit grid: Cancel, the banner's info button, the grid (one stop), Done, then
+// whatever follows the table. Done sits above the table, so Tab from the grid goes up to it, and Tab
+// from Done skips past the table.
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (!state.timeEdit || state.view !== 'time' || document.querySelector('dialog[open], :popover-open')) return;
+    const wrap = document.querySelector('#main .table-wrap.editing');
+    if (!wrap) return;
+    const active = document.activeElement;
+    // Ctrl+Enter (Cmd+Enter on a Mac) anywhere in Edit weeks = Done: apply what's typed, then review.
+    if (e.key === 'Enter' && (isMac ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      pendingEditCommit?.();
+      return finishTimeEdit();
+    }
+    if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return;
+    const done = document.querySelector('#main [data-focus="editweeks"]');
+    const cancel = document.querySelector('#main [data-focus="editcancel"]');
+    const info = wrap.querySelector('.edit-banner .info-btn');
+    const cell = wrap.querySelector('[data-nav][tabindex="0"]') || gridCell(wrap, state.timeEdit.nav);
+    const order = [cancel, info, cell, done].filter(Boolean);
+    const here = active?.closest?.('[data-nav]') && wrap.contains(active) ? cell : active;
+    const after = () =>
+      [...document.querySelectorAll('#main button, #main input, #main select, #main textarea, #main a[href], #main [tabindex]')].find(
+        (n) => !wrap.contains(n) && wrap.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING && n.tabIndex >= 0 && !n.disabled && n.getClientRects().length,
+      );
+    const i = order.indexOf(here);
+    let target = null;
+    if (i >= 0) target = e.shiftKey ? (i > 0 ? order[i - 1] : null) : i < order.length - 1 ? order[i + 1] : after();
+    else if (e.shiftKey && active === after()) target = done;
+    if (!target) return; // the browser's own order
+    e.preventDefault();
+    target.focus();
+    target.select?.();
+  },
+  true,
+);
+
+// While focus is in the edit grid, a one-line key hint shows under the toolbar.
+function updateGridHint() {
+  setTimeout(() => {
+    const inGrid = Boolean(document.activeElement?.closest?.('#main .table-wrap.editing [data-nav]'));
+    $('#gridHint').textContent = `Arrows move · Enter applies · Space toggles · ${isMac ? '⌘' : 'Ctrl'}+Enter reviews`;
+    $('#gridHint').hidden = !inGrid;
+  });
+}
+document.addEventListener('focusin', (e) => {
+  const cell = e.target.closest?.('#main .table-wrap.editing [data-nav]');
+  if (cell && state.timeEdit) {
+    state.timeEdit.nav = cell.dataset.nav;
+    setGridTabStop(cell.closest('.table-wrap'), cell.dataset.nav);
+  }
+  updateGridHint();
+});
+document.addEventListener('focusout', updateGridHint);
+
 const AVERAGE_INFO =
-  'Only finished weeks count (the current week counts once it ends). Empty weeks before a class’s first log and after its last are skipped automatically. “—” = skipped, not counted; “0” = counted as zero. A dot marks weeks you set by hand in Edit weeks. Cells are rounded, so sums can differ a little.';
+  'Only finished weeks count (the current week counts once it ends). Empty weeks before a class’s first log and after its last are skipped automatically. “—” = skipped, not counted; “0” = counted as zero. A corner dot marks weeks set by hand (in Edit weeks or by clicking the cell). Cells are rounded, so sums can differ a little.';
 const EDIT_INFO =
-  'Type a week’s total hours for any class (1.5, 1:30 or 90m); Enter, Tab or clicking away applies it. On finished weeks with no time, the switch picks whether the week counts as 0 or is skipped in the average. Arrow keys move between boxes and switches; Enter moves down. Nothing is saved until you click Done and review the changes.';
+  'Type a week’s total hours for any class (1.5, 1:30 or 90m); Enter, Tab or clicking away applies it. On finished weeks with no time, the switch picks whether the week counts as 0 or is skipped in the average. The table is one Tab stop: arrow keys move between boxes and switches, Enter moves down, Tab goes to Done, Ctrl+Enter reviews. Nothing is saved until you click Done and review the changes.';
 
 // The table's horizontal scroller: a fade and ‹ › buttons show when more classes are off to a side.
 function scrollingTable(wrapClass, banner, table) {
@@ -1600,25 +1763,32 @@ function renderTime() {
       courses.map(({ course, color }) => {
         const v = get(w, course);
         const key = cellKey(w, course);
-        if (state.cellEdit?.key === key) return cellEditor(w, course, table);
         const counted = counts(w, course);
         const text = v ? fmtHours(v) : counted ? '0' : '—';
-        // A week whose counting the user chose in Edit weeks.
+        // A week whose counting the user set by hand (in Edit weeks or this cell's editor): a corner dot.
         const handSet = !v && w.complete && state.weekCounts[w.key]?.[course] != null;
+        const editingCell = state.cellEdit?.key === key;
         return el(
           'td',
           {
-            class: `cell editable${v ? '' : ' zero'}`,
+            class: `cell editable${v ? '' : ' zero'}${editingCell ? ' cell-edit' : ''}`,
             style: `--course: ${color}; --a: ${((v / max) * 0.3).toFixed(3)}`,
-            title: `Change ${course}’s hours for week ${w.n}`,
+            title: editingCell ? null : `Change ${course}’s hours for week ${w.n}`,
             onclick: (e) => {
               e.stopPropagation();
-              startCellEdit(w, course);
+              if (!editingCell) startCellEdit(w, course);
             },
           },
           el('span', { class: 'bar' }),
-          handSet && el('span', { class: 'set-mark', title: counted ? 'Set by you: counts as 0' : 'Set by you: skipped' }, '•'),
+          handSet &&
+            el('span', {
+              class: 'set-mark',
+              title: `Set by hand (in Edit weeks or this cell): ${counted ? 'counts as 0' : 'skipped'}`,
+              'aria-label': `Set by hand: ${counted ? 'counts as 0' : 'skipped'}`,
+            }),
           el('span', { class: 'v' }, text),
+          // The editor floats over the cell (below it, or above it on the last rows), so columns don't move.
+          editingCell && cellEditor(w, course, table, r >= 2 && r >= weeks.length - 2),
         );
       }),
       el('td', { class: 'total' }, fmtHours(sum)),
@@ -1651,6 +1821,8 @@ function renderTime() {
     ? scrollingTable(`table-wrap${editing ? ' editing' : ''}`, banner, el('table', { class: 'weeks' }, el('thead', {}, headRow), el('tbody', {}, rows), el('tfoot', {}, foot)))
     : el('div', { class: 'empty' }, 'Weeks appear here once the semester starts.');
 
+  if (editing && weeks.length) setGridTabStop(weekTable, state.timeEdit.nav);
+
   const tableHead = el(
     'div',
     { class: 'time-head' },
@@ -1660,7 +1832,7 @@ function renderTime() {
       ? null
       : editing
         ? [
-            el('button', { type: 'button', onclick: cancelTimeEdit }, 'Cancel'),
+            el('button', { type: 'button', 'data-focus': 'editcancel', onclick: cancelTimeEdit }, 'Cancel'),
             el('button', { type: 'button', class: 'primary', 'data-focus': 'editweeks', onclick: finishTimeEdit }, 'Done'),
           ]
         : el('button', { type: 'button', 'data-focus': 'editweeks', onclick: startTimeEdit }, 'Edit weeks'),
@@ -1680,7 +1852,8 @@ function renderTime() {
 }
 
 // The hours box for a cell being edited outside edit mode. Enter applies, Escape or clicking away cancels.
-function cellEditor(week, course, table) {
+// It floats over its cell (up = open above it), so the table's columns keep their widths.
+function cellEditor(week, course, table, up = false) {
   const edit = state.cellEdit;
   const logged = table.logged(week, course);
   const skipped = week.complete && !logged && !table.counts(week, course);
@@ -1699,19 +1872,19 @@ function cellEditor(week, course, table) {
       }
     },
   });
-  const td = el(
-    'td',
+  const box = el(
+    'div',
     {
-      class: 'cell cell-edit',
+      class: `cell-editor${up ? ' up' : ''}`,
       onclick: (e) => e.stopPropagation(),
-      // Only this edit, and only when focus leaves the cell (its View entries link is inside it).
-      onfocusout: (e) => !td.contains(e.relatedTarget) && state.cellEdit === edit && cancelCellEdit(),
+      // Only this edit, and only when focus leaves the editor (its View entries link is inside it).
+      onfocusout: (e) => !box.contains(e.relatedTarget) && state.cellEdit === edit && cancelCellEdit(),
     },
     input,
     el('small', { class: `hint${edit.error ? ' error' : ''}` }, edit.error || `New total for the week · ${fmtDuration(logged)} logged`),
     el('button', { type: 'button', class: 'link-btn', onmousedown: (e) => e.preventDefault(), onclick: () => viewWeekEntries(week) }, 'View entries'),
   );
-  return td;
+  return box;
 }
 
 // A table row in edit mode: an hours box per class, a Counts/Skipped switch on finished weeks at 0 h,
@@ -1728,10 +1901,21 @@ function editRow(w, r, label, table) {
   if (!w.complete) actions = el('span', { class: 'muted' }, 'counts when it ends');
   else if (!empty.length) actions = el('span', { class: 'muted' }, 'none');
   else
-    actions = [
-      el('button', { type: 'button', disabled: countedEmpty === empty.length, onclick: () => setAll(true) }, 'Count all'),
-      el('button', { type: 'button', disabled: countedEmpty === 0, onclick: () => setAll(false) }, 'Skip all'),
-    ];
+    actions = [true, false].map((count, part) => {
+      const disabled = count ? countedEmpty === empty.length : countedEmpty === 0;
+      return el(
+        'button',
+        {
+          type: 'button',
+          disabled,
+          'data-key': `all|${w.key}|${part}`,
+          'data-nav': disabled ? null : `${r},${courses.length},${part}`,
+          onclick: () => setAll(count),
+          onkeydown: (e) => ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && moveInEditGrid(e.currentTarget, e.key) && e.preventDefault(),
+        },
+        count ? 'Count all' : 'Skip all',
+      );
+    });
 
   return el(
     'tr',
@@ -1780,7 +1964,6 @@ function editRow(w, r, label, table) {
           if (e.key === 'Tab') {
             // Applied here too, not only on blur (a browser window without focus sends no blur).
             commit();
-            setTimeout(() => document.activeElement?.matches('.week-input') && document.activeElement.select());
           } else if (e.key === 'Enter') {
             e.preventDefault();
             commit();
@@ -2096,6 +2279,11 @@ function fillAssignmentOptions(selected) {
 
 // Our themed calendar instead of the browser's, on every date field in the page.
 document.querySelectorAll('input[type="date"]').forEach((input) => DatePicker.attach(input));
+// How to type or step a date, behind an ⓘ by the Add and Log time dialogs' date labels.
+for (const input of [$('#addForm').elements.dueDate, $('#timeForm').elements.date]) {
+  const text = input.labels[0].firstChild;
+  text.replaceWith(el('span', {}, text.textContent, infoTip(DatePicker.HINT, 'Date keys')));
+}
 
 $('#timeChips').append(...quickAddChips($('#timeForm').elements.hours, $('#timeForm').elements.minutes));
 $('#timeForm').elements.course.addEventListener('change', () => fillAssignmentOptions(''));
@@ -2134,7 +2322,9 @@ async function saveTimeDialog() {
     $('#timeDialog').close();
     swallowInput();
     const when = saved.wholeWeek ? `week of ${fmtShort(parseDateKey(saved.date))}` : fmtDay(parseDateKey(saved.date));
-    showToast(`${entry ? 'Saved' : 'Logged'} ${fmtDuration(saved.minutes)} · ${courseDisplay(saved.course).course} · ${when}`);
+    const course = courseDisplay(saved.course).course;
+    if (item) showToast(`${entry ? 'Saved' : 'Logged'} ${fmtDuration(saved.minutes)} for “${item.title}”`, [{ text: `${course} · ${when}` }]);
+    else showToast(`${entry ? 'Saved' : 'Logged'} ${fmtDuration(saved.minutes)} · ${course} · ${when}`);
   } catch (err) {
     showError(err.message);
   }
@@ -2162,6 +2352,16 @@ $('#showDone').addEventListener('change', (e) => {
 $('#showHidden').addEventListener('change', (e) => ((state.showHidden = e.target.checked), render()));
 $('#syncBtn').addEventListener('click', () => load(true));
 
+// Skip link (the first Tab stop): straight to the first card, or the Time view's first control.
+$('#skipLink').addEventListener('click', (e) => {
+  e.preventDefault();
+  const target =
+    state.view === 'time'
+      ? document.querySelector('#main [data-focus="editweeks"]') || document.querySelector('#main [data-focus="logtime"]')
+      : document.querySelector('#main .card .title') || document.querySelector('#main button');
+  target?.focus();
+});
+
 $('#clearOverdueBtn').addEventListener('click', () => {
   const overdue = overdueShown();
   const scope = state.course ? ` in ${state.course}` : '';
@@ -2173,13 +2373,25 @@ $('#clearOverdueBtn').addEventListener('click', () => {
 $('#clearedBtn').addEventListener('click', () => {
   renderClearedList();
   showDialog($('#clearedDialog'));
+  // Start on the first item's Restore, not a bulk button a quick Enter would trigger.
+  ($('#clearedList .restore-one') || $('#clearedTitle')).focus();
 });
-$('#restoreAllBtn').addEventListener('click', () => {
-  bulkUpdate(state.items.filter(isHidden).map((i) => ({ id: i.id, ...(i.dismissed && { dismissed: false }), ...(i.hidden && { hidden: false }) })));
+$('#restoreAllBtn').addEventListener('click', (e) => {
+  restoreItems(
+    state.items.filter(isHidden).map((i) => ({ id: i.id, ...(i.dismissed && { dismissed: false }), ...(i.hidden && { hidden: false }) })),
+    e.currentTarget,
+  );
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.defaultPrevented || document.querySelector('dialog[open], :popover-open') || e.target.matches('input, textarea, select')) return;
+  if (e.defaultPrevented || document.querySelector('dialog[open], :popover-open')) return;
+  // Escape on a card goes back to the toolbar (the skip link only goes the other way).
+  if (e.key === 'Escape' && e.target.closest?.('#main .card')) {
+    e.preventDefault();
+    $('#courseFilter').focus();
+    return;
+  }
+  if (e.target.matches('input, textarea, select')) return;
   if (moveCardFocus(e)) return;
   if (state.view === 'list' || e.target.closest('.table-wrap')) return;
   if (e.key === 'ArrowLeft') shiftWeek(-1);

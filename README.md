@@ -82,21 +82,21 @@ The course name comes from the event title when it ends in brackets (`Homework 3
 
 Set the **Start** and **End** dates of your semester. Only assignments due between them are shown, and weekly time averages count from the start date. If you leave them blank, everything is shown and time averages are turned off.
 
-Click **Save & sync**. Your assignments appear in a few seconds.
+Click **Save & sync**. Your assignments appear in a few seconds, and a message says how many came from Canvas and from your calendars.
 
 ### Course names and colors
 
-After the first sync, your courses appear in Settings under **Course names**. You can give each one a shorter name (for example `CS 235` instead of `CS 235-001: Data Structures`) and pick its color. Giving two courses the same name merges them, which is handy when Canvas and a calendar feed list the same class differently.
+After the first sync, your courses appear in Settings under **Course names**. You can give each one a shorter name (for example `CS 235` instead of `CS 235-001: Data Structures`) and pick its color. Giving two courses the same name merges them, which is handy when Canvas and a calendar feed list the same class differently. When only names or colors changed, the button just says **Save** and nothing is synced.
 
 ## Using it
 
 - **Week / List / Time** at the top switch views. In the Week view, use the ‹ › buttons above the grid (or the arrow keys) to change weeks. Sunday is hidden when nothing is due that day.
-- Click an assignment's title for details, notes, the link to where it came from, and **Hide** (for calendar entries that aren't assignments, such as class meetings).
+- Click an assignment's title for details, notes, the link to where it came from, and **Hide** (for calendar entries that aren't assignments, such as class meetings). Each card also has a small Hide button (an eye with a slash) next to ⏱: always shown on Overdue cards, on hover or focus elsewhere. The message after hiding has an **Undo**.
 - **+ Add** adds your own assignment. One without a due date is listed under **List › No due date**.
 - **Hide overdue** hides past-due items you're not going to do. They come back if the due date changes.
-- **Hidden** lists everything hidden, in two groups: **Hidden overdue** (from Hide overdue) and **Hidden by you** (from Hide). Restore items one at a time, by group, or all at once. **Show hidden** shows them in the views too, each with an **Unhide** button. Hidden items don't count toward **Overdue**.
-- **Keyboard:** ↑ ↓ move between assignments (← → between days in the Week view), Home / End jump to the first or last, and Tab / Shift+Tab reach a focused card's ⏱ and checkbox. The ⓘ buttons explain things like this without crowding the screen.
-- **Dates:** on a date field, ↑ ↓ change the date by a day, and typing opens a small box that takes `10/13`, `10/13/2026`, `2026-10-13`, `today`, or `yesterday` (Enter applies, Escape cancels). Enter, Space, or a click opens the calendar.
+- **Hidden** lists everything hidden, in two groups: **Hidden overdue** (from Hide overdue) and **Hidden by you** (from Hide). Restore items one at a time, by group, or all at once; a message confirms what came back. **Show hidden** shows them in the views too, each with an **Unhide** button. Hidden items don't count toward **Overdue**.
+- **Keyboard:** the first Tab stop is a **Skip to assignments** link that jumps past the toolbar. ↑ ↓ move between assignments (← → between days in the Week view), Home / End jump to the first or last, and Tab / Shift+Tab reach a focused card's checkbox, ⏱ and Hide; Escape goes back to the toolbar. The ⓘ buttons explain things like this without crowding the screen.
+- **Dates:** on a date field, ↑ ↓ change the date by a day. Start typing and the field itself becomes a text box: it takes `Oct 13`, `October 13, 2026`, `13 Oct`, `10/13`, `10/13/26`, `2026-10-13`, a weekday (`mon`, `tuesday`), `today`, `yesterday`, or `tomorrow`. Enter, Tab, or clicking away applies it; if it can't be read, your text stays with a short message until you fix it (Escape cancels). Enter, Space, or a click opens the calendar.
 - **Sync** checks Canvas and your calendar feeds now; hover over it to see when each last synced. The app also syncs on its own when you open it if the last sync is more than an hour old.
 
 ### Time tracking
@@ -107,8 +107,8 @@ After the first sync, your courses appear in Settings under **Course names**. Yo
 - Averages count only finished Monday–Sunday weeks since your semester start; the current week counts once it ends.
 - Empty weeks before a course's first logged week and after its last are skipped, so starting mid-semester or a term-only course doesn't pull the average down. Empty weeks in between count as zero.
 - Each average shows how many weeks it covers. In the table, **0** means an empty week counts and **—** means it's skipped.
-- Click a class's cell in the week-by-week table to type that week's new total. A higher total opens **Log time** with the difference filled in, as "Manually Entered Time" for the week; typing 0 into a skipped week makes it count. To lower a week, delete entries in its list (**View entries** jumps there). A small dot marks weeks you set to count or skip by hand.
-- **Edit weeks** lets you change many weeks at once: type hours into any cell (Enter, Tab, or clicking away applies it; typing into a skipped week makes it count), and switch 0 h weeks between **Counts** and **Skipped** (or use **Count all** / **Skip all** for a whole week). Arrow keys move between cells and Enter moves down. Nothing is saved until you click **Done** and confirm the summary; **Cancel** throws the changes away.
+- Click a class's cell in the week-by-week table to type that week's new total. A higher total opens **Log time** with the difference filled in, as "Manually Entered Time" for the week; typing 0 into a skipped week makes it count. To lower a week, delete entries in its list (**View entries** jumps there). A small dot in a cell's corner marks weeks you set to count or skip by hand (here or in Edit weeks).
+- **Edit weeks** lets you change many weeks at once: type hours into any cell (Enter, Tab, or clicking away applies it; typing into a skipped week makes it count), and switch 0 h weeks between **Counts** and **Skipped** (or use **Count all** / **Skip all** for a whole week). The table is a single Tab stop: arrow keys move between cells (a short key hint shows under the toolbar), Enter moves down, Tab goes to **Done**, and Ctrl+Enter (⌘+Enter on a Mac) reviews. Nothing is saved until you click **Done** and confirm the summary; **Cancel** throws the changes away.
 - With many classes, the table scrolls sideways (‹ › buttons appear when more classes are off to a side); the Week column stays in place.
 - **Log time** has an optional **Title** for study time that isn't tied to an assignment.
 - **Copy report** copies each course's weekly average as plain text.

@@ -7,9 +7,12 @@
 // treat date fields differently (Firefox opens its own picker on any click in one and won't focus a
 // read-only one), but a button behaves the same everywhere. Clicking the button (or Enter / Space /
 // Alt+Down) opens the calendar; ArrowUp / ArrowDown on the button move the date a day (within min/max);
-// typing on it opens a small text box that takes M/D, M/D/YYYY, YYYY-MM-DD, "today" or "yesterday"
-// (Enter applies, Escape cancels). Choosing a day, Today, or Clear (only for fields that weren't required)
-// sets the value and fires 'input' and 'change'. Escape or clicking outside closes it unchanged.
+// typing on it turns the field into a text box that takes "Oct 13", "October 13, 2026", "13 Oct", M/D,
+// M/D/YY(YY), YYYY-MM-DD, weekday names, today, yesterday or tomorrow. Enter, Tab or clicking away applies
+// it; text it can't read (or out of range) stays in the box with a short message, the old value kept, and
+// the form won't submit until it's fixed or Escape cancels. Choosing a day, Today, or Clear (only for
+// fields that weren't required) sets the value and fires 'input' and 'change'. Escape or clicking outside
+// closes the calendar unchanged.
 // The hidden input drops `required` (the browser can't point at a hidden field), so callers check for a
 // missing date themselves; the calendar never offers a day outside min/max.
 (function () {
@@ -21,6 +24,7 @@
     return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
   };
   const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const HINT = 'Type a date like Oct 13, or press ↑/↓ to change the day.';
 
   // ---------- state ----------
 
@@ -149,13 +153,24 @@
 
   // ---------- position ----------
 
+  // Below the field; if it won't fit there, right beside the field (so it stays next to it and doesn't
+  // cover the fields above), else above the field.
   function position() {
     const r = fields.get(target).button.getBoundingClientRect();
     const { offsetWidth: w, offsetHeight: h } = ui.root;
     let top = r.bottom + 6;
-    if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 6); // flip above if it won't fit below
-    ui.root.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
-    ui.root.style.top = `${top}px`;
+    let left = Math.min(r.left, innerWidth - w - 8);
+    if (top + h > innerHeight - 8) {
+      const toRight = r.right + 6 + w <= innerWidth - 8 ? r.right + 6 : null;
+      const toLeft = r.left - 6 - w >= 8 ? r.left - 6 - w : null;
+      const side = toRight ?? toLeft;
+      if (side != null) {
+        left = side;
+        top = Math.min(r.top, innerHeight - h - 8);
+      } else top = r.top - h - 6;
+    }
+    ui.root.style.left = `${Math.max(8, left)}px`;
+    ui.root.style.top = `${Math.max(8, top)}px`;
   }
 
   // ---------- open / close ----------
@@ -219,39 +234,60 @@
     setFieldValue(input, keyOf(next));
   }
 
-  // "10/13", "10/13/2026", "2026-10-13", "today", "yesterday" -> { date } or { error }.
+  const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  // "oct", "sept", "october" -> 1-based month, or 0. Weekdays likewise -> 0-6, or -1.
+  const monthOf = (word) => (word.length >= 3 ? MONTHS.findIndex((m) => m.startsWith(word)) + 1 : 0);
+  const weekdayOf = (word) => (word.length >= 2 ? WEEKDAYS.findIndex((d) => d.startsWith(word)) : -1);
+  const fullYear = (y) => (y ? Number(y) + (y.length === 2 ? 2000 : 0) : null);
+
+  // "Oct 13", "October 13, 2026", "13 Oct", "10/13", "10/13/26", "2026-10-13", "mon", "today", "yesterday",
+  // "tomorrow" -> { date } or { error }. A weekday is the latest one up to today when the field's max is
+  // today (days already past, like logged time), otherwise the next one from today.
   function parseTyped(text, input) {
-    const s = text.trim().toLowerCase();
+    let s = text.trim().toLowerCase().replace(/,/g, ' ').replace(/(\d)(st|nd|rd|th)\b/g, '$1').replace(/([a-z])\./g, '$1 ').replace(/\s+/g, ' ').trim();
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    let y, m, d;
-    let match;
-    if (s === 'today') [y, m, d] = [today.getFullYear(), today.getMonth() + 1, today.getDate()];
-    else if (s === 'yesterday') {
-      const t = addDays(today, -1);
-      [y, m, d] = [t.getFullYear(), t.getMonth() + 1, t.getDate()];
-    } else if ((match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s))) [y, m, d] = match.slice(1).map(Number);
-    else if ((match = /^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2}|\d{4}))?$/.exec(s))) {
-      [m, d] = [Number(match[1]), Number(match[2])];
-      y = match[3] ? Number(match[3]) + (match[3].length === 2 ? 2000 : 0) : today.getFullYear();
-    }
-    const date = y ? new Date(y, m - 1, d) : null;
-    if (!date || date.getMonth() !== m - 1 || date.getDate() !== d) return { error: 'Type a date like 10/13, 10/13/2026, or today.' };
     const max = parse(input.max);
     const min = parse(input.min);
+    // A leading weekday before a full date ("Tue Oct 13") is dropped.
+    const lead = /^([a-z]+) (?=.*\d)/.exec(s);
+    if (lead && weekdayOf(lead[1]) >= 0) s = s.slice(lead[0].length);
+    let y, m, d;
+    let date = null;
+    let match;
+    const words = { today: 0, yesterday: -1, tomorrow: 1 };
+    if (s in words) date = addDays(today, words[s]);
+    else if (/^[a-z]+$/.test(s) && weekdayOf(s) >= 0) {
+      const day = weekdayOf(s);
+      const past = max && max <= today;
+      date = addDays(today, past ? -((today.getDay() - day + 7) % 7) : (day - today.getDay() + 7) % 7);
+    } else {
+      if ((match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s))) [y, m, d] = match.slice(1).map(Number);
+      else if ((match = /^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2}|\d{4}))?$/.exec(s))) [m, d, y] = [Number(match[1]), Number(match[2]), fullYear(match[3])];
+      else if ((match = /^([a-z]+) (\d{1,2})(?: (\d{2}|\d{4}))?$/.exec(s)) && monthOf(match[1])) [m, d, y] = [monthOf(match[1]), Number(match[2]), fullYear(match[3])];
+      else if ((match = /^(\d{1,2}) ([a-z]+)(?: (\d{2}|\d{4}))?$/.exec(s)) && monthOf(match[2])) [m, d, y] = [monthOf(match[2]), Number(match[1]), fullYear(match[3])];
+      if (m) {
+        y ??= today.getFullYear();
+        date = new Date(y, m - 1, d);
+        if (date.getMonth() !== m - 1 || date.getDate() !== d) date = null; // e.g. Feb 30
+      }
+    }
+    if (!date) return { error: 'Try Oct 13 or 10/13.' };
     if (max && date > max) return { error: `Choose ${fmt(input.max)} or earlier.` };
     if (min && date < min) return { error: `Choose ${fmt(input.min)} or later.` };
     return { date };
   }
 
   function startTyping(input, first) {
-    const { button, label } = fields.get(input);
+    const field = fields.get(input);
+    const { button, label } = field;
     close(false);
     const box = document.createElement('input');
     box.className = 'dp-type';
     box.value = first;
-    box.placeholder = 'M/D or today';
-    box.setAttribute('aria-label', `${label}: type a date (M/D, M/D/YYYY, YYYY-MM-DD, today, yesterday)`);
+    box.placeholder = 'Oct 13, 10/13, today';
+    box.setAttribute('aria-label', `${label}: type a date, like Oct 13, 10/13 or today`);
     const msg = document.createElement('small');
     msg.className = 'dp-msg warning';
     msg.setAttribute('role', 'alert');
@@ -263,23 +299,42 @@
     const end = (refocus) => {
       if (ended) return;
       ended = true;
+      field.typing = null;
+      document.removeEventListener('pointerdown', onPointer, true);
       box.remove();
       msg.remove();
       button.hidden = false;
       if (refocus) button.focus({ preventScroll: true });
     };
+    field.typing = end; // setting the value in code (or resetting the form) drops the box
+    // Apply the typed date, or keep the text with a message (and the old value) when it can't be used.
+    const apply = (refocus) => {
+      const { date, error } = parseTyped(box.value, input);
+      if (error) {
+        msg.textContent = error;
+        msg.hidden = false;
+        box.classList.add('dp-invalid');
+        return false;
+      }
+      end(refocus);
+      setFieldValue(input, keyOf(date));
+      return true;
+    };
+    // Leaving it (Tab, clicking away) applies it like Enter; an empty box just goes back to the date.
+    const leave = () => {
+      if (ended) return;
+      if (!box.value.trim()) return end(false);
+      apply(false);
+    };
+    // Also on Tab and on a press elsewhere, not only on blur: a browser window without focus sends no blur.
+    const onPointer = (e) => e.target !== box && setTimeout(leave);
+    document.addEventListener('pointerdown', onPointer, true);
     box.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
+      if (e.key === 'Tab') setTimeout(leave); // after focus has moved on
+      else if (e.key === 'Enter') {
         e.preventDefault(); // don't submit the form
         e.stopPropagation();
-        const { date, error } = parseTyped(box.value, input);
-        if (error) {
-          msg.textContent = error;
-          msg.hidden = false;
-          return;
-        }
-        setFieldValue(input, keyOf(date));
-        end(true);
+        apply(true);
       } else if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation(); // close only the text box, not the dialog around it
@@ -289,15 +344,23 @@
     box.addEventListener('input', (e) => {
       e.stopPropagation(); // the form only hears about the date once it's applied
       msg.hidden = true;
+      box.classList.remove('dp-invalid');
     });
-    // Clicking away keeps a valid date and drops anything else.
-    box.addEventListener('blur', () => {
-      if (ended) return;
-      const { date } = parseTyped(box.value, input);
-      if (date) setFieldValue(input, keyOf(date));
-      end(false);
-    });
+    box.addEventListener('blur', leave);
   }
+
+  // A form with a typed date that couldn't be read doesn't submit: focus goes back to it instead.
+  document.addEventListener(
+    'submit',
+    (e) => {
+      const bad = e.target.querySelector?.('.dp-type.dp-invalid');
+      if (!bad) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      bad.focus();
+    },
+    true,
+  );
 
   function attach(input) {
     const label = input.getAttribute('aria-label') || input.labels?.[0]?.firstChild?.textContent?.trim() || 'Date';
@@ -305,7 +368,8 @@
     button.type = 'button';
     button.className = 'dp-field';
     button.setAttribute('aria-haspopup', 'dialog');
-    fields.set(input, { button, required: input.required, label });
+    button.title = HINT;
+    fields.set(input, { button, required: input.required, label, typing: null });
     input.required = false;
     input.hidden = true;
     input.after(button);
@@ -322,11 +386,15 @@
       configurable: true,
       get: () => native.get.call(input),
       set: (v) => {
+        fields.get(input).typing?.(false);
         native.set.call(input, v);
         show();
       },
     });
-    input.form?.addEventListener('reset', () => setTimeout(show));
+    input.form?.addEventListener('reset', () => {
+      fields.get(input).typing?.(false);
+      setTimeout(show);
+    });
     show();
 
     // Mouse clicks open it. Keys are handled here rather than through the click they'd make, because
@@ -355,5 +423,5 @@
     input.addEventListener('click', () => open(input));
   }
 
-  window.DatePicker = { attach };
+  window.DatePicker = { attach, HINT };
 })();
