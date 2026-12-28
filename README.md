@@ -81,7 +81,7 @@ The course name comes from the event title when it ends in brackets (`Homework 3
 
 ### Semester
 
-Set the **Start** and **End** dates of your semester. Only assignments due between them are shown, and weekly time averages count from the start date. If you leave them blank, everything is shown and time averages are turned off. When a semester is over, use **Start a new semester…** (see [Past semesters](#past-semesters)) instead of only changing the dates, so its time is kept.
+Give your semester a **Name** (for example "Fall 2026") and set its **Start** and **End** dates. Only assignments due between them are shown, and weekly time averages count from the start date. If you leave them blank, everything is shown and time averages are turned off. When a semester is over, use **Start a new semester…** (see [Past semesters](#past-semesters)) instead of only changing the dates, so its time is kept.
 
 Click **Save & sync**. Your assignments appear in a few seconds, and a message says how many came from Canvas and from your calendars.
 
@@ -116,9 +116,10 @@ After the first sync, your courses appear in Settings under **Course names**. Yo
 
 ### Past semesters
 
-- When a semester ends, choose **Start a new semester…** from the semester menu at the top of the **Time** tab (it's also in Settings, and a **Start next semester** button appears once the semester is over). Name the semester you're finishing (a name like "Fall 2026" is suggested), and enter the new semester's start and end dates.
+- When a semester ends, choose **Start a new semester…** from the semester menu at the top of the **Time** tab (it's also in Settings, and a **Start next semester** button appears once the semester is over). Enter the new semester's start and end dates and its name (one like "Spring 2027" is suggested from the dates). The semester you're finishing keeps the name from Settings, or gets one from its dates.
 - Time logged before the new start date is saved as a past semester. Time logged on or after it stays in the new semester. Assignments from the old semester aren't kept, but the names of the ones you logged time for are. Their checkmarks, notes, and hidden status are cleared.
-- Pick a past semester from the same menu to look back at it. It looks just like the current semester, with its averages, week-by-week table, and each week's entries. Past semesters are read-only and never sync with your calendars. Use ← → to step through its weeks.
+- Pick a past semester from the same menu to look back at it. It looks just like the current semester, with its averages, week-by-week table, and each week's entries. Past semesters never sync with your calendars, and their time entries can't be changed. Use ← → to step through its weeks.
+- **Edit semester** (on a past semester) renames it or changes its start and end dates. Before you save, it shows what will change: weeks that fall outside the new dates and the time that will be deleted with them (this can't be undone), weeks that will be added with no time, and the new average per week, overall and for each class whose average changes.
 - **Compare semesters**, at the bottom of the Time tab, lists every semester with its weeks, classes, total hours, weekly average, and busiest week. Click a row to open that semester.
 
 ### Themes

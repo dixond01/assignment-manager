@@ -772,3 +772,10 @@ table.weeks { border-collapse: collapse; width: 100%; font-variant-numeric: tabu
 .compare-table td .wk:empty { display: none; }
 /* A past semester has no week pager above its heading. */
 .time-view > .time-head:first-child { margin-top: 16px; }
+/* What editing a past semester's dates will change (its Edit dialog) */
+#pastSemesterDialog { width: min(520px, calc(100vw - 32px)); }
+.impact { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.impact:empty { display: none; }
+.impact p { margin: 0; }
+.impact .impact-warn { color: var(--danger); font-weight: 500; }
+.impact-classes { margin: 0; padding-left: 18px; color: var(--muted); }
