@@ -773,9 +773,17 @@ table.weeks { border-collapse: collapse; width: 100%; font-variant-numeric: tabu
 /* A past semester has no week pager above its heading. */
 .time-view > .time-head:first-child { margin-top: 16px; }
 /* What editing a past semester's dates will change (its Edit dialog) */
-#pastSemesterDialog { width: min(520px, calc(100vw - 32px)); }
+#semesterDialog { width: min(520px, calc(100vw - 32px)); }
 .impact { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .impact:empty { display: none; }
 .impact p { margin: 0; }
-.impact .impact-warn { color: var(--danger); font-weight: 500; }
+.impact .impact-warn { color: var(--warn); font-weight: 500; }
 .impact-classes { margin: 0; padding-left: 18px; color: var(--muted); }
+/* Settings: the semester list, and the "Past classes" heading in Course names */
+.semester-list { display: flex; flex-direction: column; gap: 4px; }
+.semester-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; font-size: 13px; }
+.semester-row .name { font-weight: 500; overflow-wrap: anywhere; }
+.semester-row .wk, .compare-table td .wk + .wk { margin-left: 6px; font-size: 12px; color: var(--muted); font-weight: 400; }
+.semester-row .dates { color: var(--muted); }
+.semester-row button { padding: 2px 10px; font-size: 12px; }
+.course-names-sub { grid-column: 1 / -1; margin-top: 6px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }

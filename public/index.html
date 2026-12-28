@@ -200,40 +200,22 @@
       </form>
     </dialog>
 
-    <!-- Start a new semester: the current one's time is saved as a read-only past semester -->
+    <!-- Add or edit a semester: a name and dates over the one time log -->
     <dialog id="semesterDialog">
       <form method="dialog" class="dialog-body" id="semesterForm" novalidate>
-        <h2>Start a new semester</h2>
-        <small id="semesterSummary"></small>
-        <label>Name of the new semester<input name="name" maxlength="60" autocomplete="off" placeholder="e.g. Spring 2027" /></label>
-        <div class="row">
-          <label>New start<input name="nextStart" type="date" /></label>
-          <label>New end<input name="nextEnd" type="date" /></label>
-        </div>
-        <small id="newSemesterError" class="warning" role="alert" hidden></small>
-        <div class="dialog-actions">
-          <div class="spacer"></div>
-          <button type="button" data-close>Cancel</button>
-          <button value="save" class="primary">Start semester</button>
-        </div>
-      </form>
-    </dialog>
-
-    <!-- Edit a past semester: rename it or change its dates (its time entries stay read-only) -->
-    <dialog id="pastSemesterDialog">
-      <form method="dialog" class="dialog-body" id="pastSemesterForm" novalidate>
-        <h2>Edit semester</h2>
-        <label>Name<input name="name" maxlength="60" autocomplete="off" /></label>
+        <h2 id="semesterDialogTitle">Add a semester</h2>
         <div class="row">
           <label>Start<input name="start" type="date" /></label>
           <label>End<input name="end" type="date" /></label>
         </div>
-        <div id="pastSemesterImpact" class="impact" aria-live="polite"></div>
-        <small id="pastSemesterError" class="warning" role="alert" hidden></small>
+        <label>Name<input name="name" maxlength="60" autocomplete="off" placeholder="e.g. Spring 2027" /></label>
+        <div id="semesterImpact" class="impact" aria-live="polite"></div>
+        <small id="semesterError" class="warning" role="alert" hidden></small>
         <div class="dialog-actions">
+          <button type="button" class="danger" id="semesterDeleteBtn" hidden>Delete semester</button>
           <div class="spacer"></div>
           <button type="button" data-close>Cancel</button>
-          <button value="save" class="primary" id="pastSemesterSaveBtn">Save</button>
+          <button value="save" class="primary" id="semesterSaveBtn">Add semester</button>
         </div>
       </form>
     </dialog>
@@ -275,15 +257,10 @@
         </fieldset>
 
         <fieldset>
-          <legend>Semester</legend>
-          <small>Only assignments due in this range are shown. Weekly time averages count from the start date.</small>
-          <label>Name<input name="semesterName" maxlength="60" autocomplete="off" placeholder="e.g. Fall 2026" /></label>
-          <div class="row">
-            <label>Start<input name="semesterStart" type="date" /></label>
-            <label>End<input name="semesterEnd" type="date" /></label>
-          </div>
-          <small id="semesterError" class="warning" role="alert" hidden></small>
-          <div><button type="button" id="newSemesterBtn">Start a new semester…</button></div>
+          <legend>Semesters</legend>
+          <small>Only the current semester’s assignments (and upcoming ones’) are shown. The Time tab shows each semester’s weeks.</small>
+          <div id="semesterList" class="semester-list"></div>
+          <div><button type="button" id="addSemesterBtn">Add a semester…</button></div>
         </fieldset>
 
         <div class="dialog-actions">

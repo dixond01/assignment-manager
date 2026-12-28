@@ -5,7 +5,7 @@ A small app that runs on your own computer and pulls your assignments from **Can
 - **Week view**: a Monday–Sunday grid of everything due, color-coded by course.
 - **List view**: overdue, this week, later, and no due date.
 - **Time tracking**: log the time you spend on each assignment or studying. See your weekly hours and your average per week for each course, and copy a report at the end of the semester.
-- **Past semesters**: when a semester ends, save its time and start the next one. Look back at any past semester and compare them side by side.
+- **Semesters**: name each semester and its dates. Your logged time is kept forever, so you can look back at any semester and compare them side by side.
 - Check items off, add notes, hide items that aren't real assignments, and add your own assignments.
 - Themes (light, dark, navy, or your own colors), and an app icon that matches your theme.
 
@@ -79,9 +79,9 @@ Paste any other calendar subscription links (`.ics` or `webcal://`), one per lin
 
 The course name comes from the event title when it ends in brackets (`Homework 3 [MATH 213]`), otherwise from the feed's category or calendar name. You can rename courses afterward (see below).
 
-### Semester
+### Semesters
 
-Give your semester a **Name** (for example "Fall 2026") and set its **Start** and **End** dates. Only assignments due between them are shown, and weekly time averages count from the start date. If you leave them blank, everything is shown and time averages are turned off. When a semester is over, use **Start a new semester…** (see [Past semesters](#past-semesters)) instead of only changing the dates, so its time is kept.
+Under **Semesters**, click **Add a semester…** and enter its **Start** and **End** dates and a **Name** (one like "Fall 2026" is suggested from the dates). Only assignments due in the current semester (or a later one you've already added) are shown, and weekly time averages count from its start. Without a semester, everything is shown and time averages are turned off. See [Semesters](#semesters-1) for more.
 
 Click **Save & sync**. Your assignments appear in a few seconds, and a message says how many came from Canvas and from your calendars.
 
@@ -114,12 +114,14 @@ After the first sync, your courses appear in Settings under **Course names**. Yo
 - **Log time** has an optional **Title** for study time that isn't tied to an assignment.
 - **Copy report** copies each course's weekly average as plain text.
 
-### Past semesters
+### Semesters
 
-- When a semester ends, choose **Start a new semester…** from the semester menu at the top of the **Time** tab (it's also in Settings, and a **Start next semester** button appears once the semester is over). Enter the new semester's start and end dates and its name (one like "Spring 2027" is suggested from the dates). The semester you're finishing keeps the name from Settings, or gets one from its dates.
-- Time logged before the new start date is saved as a past semester. Time logged on or after it stays in the new semester. Assignments from the old semester aren't kept, but the names of the ones you logged time for are. Their checkmarks, notes, and hidden status are cleared.
-- Pick a past semester from the same menu to look back at it. It looks just like the current semester, with its averages, week-by-week table, and each week's entries. Past semesters never sync with your calendars, and their time entries can't be changed. Use ← → to step through its weeks.
-- **Edit semester** (on a past semester) renames it or changes its start and end dates. Before you save, it shows what will change: weeks that fall outside the new dates and the time that will be deleted with them (this can't be undone), weeks that will be added with no time, and the new average per week, overall and for each class whose average changes.
+- A semester is just a name and dates. All your logged time stays in one log, and each semester shows the time logged in its weeks. Nothing is moved or deleted when a semester ends.
+- Add the next semester whenever you like: from the semester menu at the top of the **Time** tab (**Add a semester…**), from Settings, or with the **Add next semester** button that appears once the current one is over. It becomes the current semester on its start date. Semesters can't share a week.
+- Only the current semester's assignments (and upcoming ones') are shown. A past semester's assignments aren't kept, even if a calendar still sends them, but the names of the ones you logged time for are.
+- Pick any semester from the menu, or page into its weeks with ‹ ›, to see its averages, week-by-week table, and entries. Every semester can be edited the same way: log time, edit or delete entries, and use **Edit weeks**. The pager names the semester each week belongs to.
+- **Edit semester** renames a semester or changes its dates. Before you save, it shows what will change: weeks that leave the semester (their time stays in your log, it just stops counting toward that semester), weeks that join it (empty or with time already logged), and the new average per week, overall and for each class whose average changes. **Delete semester** removes only the name and dates; the time stays.
+- Classes from past semesters are listed in Settings under **Past classes**, so you can still rename them or change their colors.
 - **Compare semesters**, at the bottom of the Time tab, lists every semester with its weeks, classes, total hours, weekly average, and busiest week. Click a row to open that semester.
 
 ### Themes
@@ -138,15 +140,15 @@ Then close the app's tab, wait a minute, and open it again. Your settings and da
 ## Your data and privacy
 
 - Everything is stored in the app's folder:
-  - `config.json`: your Canvas URL, **API token**, feed links, semester dates, course names and colors, and themes.
-  - `data/`: your checkmarks, notes, hidden items, your own assignments, logged time, past semesters (`data/semesters.json`), and a cache of what was synced.
+  - `config.json`: your Canvas URL, **API token**, feed links, semesters, course names and colors, and themes.
+  - `data/`: your checkmarks, notes, hidden items, your own assignments, logged time, and a cache of what was synced.
 - Both are in `.gitignore`, so Git never uploads them. **Don't share `config.json`**: the token gives access to your Canvas account, and feed links are usually private.
 - The app only accepts connections from your own computer (`127.0.0.1`), so no one else on your network can open it.
 - To back up your data, copy `config.json` and the `data` folder. To remove the app, delete the folder and the shortcut (Windows: the Desktop shortcut; macOS: **Assignment Manager** in your home folder's Applications and its Desktop link; Linux: `~/.local/share/applications/assignment-manager.desktop` and the Desktop launcher), and delete the token in Canvas (**Account → Settings → Approved Integrations**).
 
 ## Troubleshooting
 
-- **No assignments show up.** Check the semester dates in Settings: only assignments due between them are shown. Then click **Sync**.
+- **No assignments show up.** Check your semesters in Settings: only assignments due in the current semester (or a later one) are shown. Then click **Sync**.
 - **"Set your Canvas URL in Settings."** You added a token but no Canvas URL. Add your school's Canvas address.
 - **"Canvas rejected the token (401)."** The token expired or was deleted. Make a new one in Canvas and paste it into Settings.
 - **A red sync error under the toolbar.** That source couldn't be reached. The app keeps showing what it last synced, and you can try **Sync** again later.

@@ -22,10 +22,11 @@ const state = {
   weekCounts: {}, // empty-week overrides: { Monday 'YYYY-MM-DD': { course display name: true (count) | false (skip) } }
   timeEdit: null, // the week table's edit mode, unsaved: { totals: Map(cell key -> new total minutes), counts: Map(cell key -> true | false) }
   cellEdit: null, // one week-table cell being edited outside edit mode: { key, value, error }
-  semester: null, // { start, end } as 'YYYY-MM-DD'
-  pastSemesters: [], // saved past semesters (read-only): { id, name, start, end, timeLog, weekCounts, items }
-  semesterView: null, // the past semester the Time view shows (its id), or null for the current one
-  pastWeek: null, // the week picked in a past semester's table (Monday's date key)
+  semesters: [], // named date ranges over the one time log: { id, name, start, end } ('YYYY-MM-DD'), by start
+  currentSemesterId: null,
+  semester: null, // the current semester (from currentSemesterId), or null when there are none
+  assignmentInfo: [], // saved titles of assignments with logged time: { id, title, due, course, courseOriginal, courseColor }
+  semesterView: null, // the semester the Time view shows when it isn't the current one (its id)
   sources: {},
   configured: true,
   view: prefs.view || 'week',
@@ -127,6 +128,7 @@ async function load(refresh = false, { quiet = false } = {}) {
   try {
     const data = await api(`/api/assignments${refresh ? '?refresh=1' : ''}`);
     Object.assign(state, data);
+    state.semester = state.semesters.find((s) => s.id === state.currentSemesterId) || null;
     state.loadError = null;
     indexTime();
   } catch (err) {
@@ -270,7 +272,7 @@ function confirmDiscard(dialog) {
 let escapedSelect = null;
 document.addEventListener('focusin', () => (escapedSelect = null));
 document.addEventListener('change', () => (escapedSelect = null));
-for (const id of ['addDialog', 'settingsDialog', 'timeDialog', 'detailDialog', 'reviewDialog', 'semesterDialog', 'pastSemesterDialog']) {
+for (const id of ['addDialog', 'settingsDialog', 'timeDialog', 'detailDialog', 'reviewDialog', 'semesterDialog']) {
   $(`#${id}`).addEventListener('cancel', (e) => {
     const active = document.activeElement;
     if (active?.tagName === 'SELECT' && escapedSelect !== active) {
@@ -318,16 +320,17 @@ function render() {
   $('#showDone').checked = state.showDone;
   $('#showHidden').checked = state.showHidden;
   renderCourseFilter();
-  // A past semester always shows all of its classes.
-  $('#courseFilter').disabled = Boolean(viewedSemester());
-  $('#courseFilter').title = viewedSemester() ? 'Past semesters show every class' : '';
+  // Another semester than the current one always shows all of its classes.
+  const otherSemester = state.view === 'time' && Boolean(state.semesterView);
+  $('#courseFilter').disabled = otherSemester;
+  $('#courseFilter').title = otherSemester ? 'Other semesters show every class' : '';
   renderStatus();
   renderClearButtons();
   fitToolbar();
 
   const main = $('#main');
   main.replaceChildren();
-  if (!state.configured && !state.items.length && state.view !== 'time') {
+  if (!state.configured && !state.items.length && state.view !== 'time' && !state.semesters.length) {
     main.append(
       el('div', { class: 'empty' }, 'No sources connected yet. ', el('button', { onclick: openSettings }, 'Open settings'), ' to connect Canvas and your other calendar feeds.'),
     );
@@ -545,8 +548,15 @@ const OVERDUE_INFO =
   'Overdue: past its due date and not checked off. Hide (the eye on a card) or Hide overdue moves items to Hidden in the toolbar, where you can restore them.';
 
 // weeks: how many weeks to move, or 0 for the current week.
+// In the Time view, the table follows the pager into another semester's weeks (not while editing weeks).
 function shiftWeek(weeks) {
   state.weekStart = weeks ? addDays(state.weekStart, 7 * weeks) : startOfWeek(new Date());
+  if (state.view === 'time' && !state.timeEdit) {
+    const semester = semesterOfWeek(state.weekStart);
+    if (semester) state.semesterView = semester.id === state.semester?.id ? null : semester.id;
+    else if (!weeks) state.semesterView = null;
+    state.cellEdit = null;
+  }
   render();
 }
 
@@ -556,13 +566,18 @@ function renderPager() {
   const offset = weeksFrom(startOfWeek(new Date()));
   const relative =
     offset === 0 ? 'this week' : offset === -1 ? 'last week' : offset === 1 ? 'next week' : offset < 0 ? `${-offset} weeks ago` : `in ${offset} weeks`;
-  const { first, total } = semesterWeeks();
-  const n = first ? weeksFrom(first) + 1 : 0;
+  // Which semester the week belongs to: "Fall 2026 · Week 3 of 16 · this week", or "Between semesters".
+  const semester = semesterOfWeek(state.weekStart);
+  const where = semester
+    ? `${semester.name} · Week ${weeksFrom(startOfWeek(parseDateKey(semester.start))) + 1} of ${allWeeksOf(semester.start, semester.end).length}`
+    : state.semesters.length
+      ? 'Between semesters'
+      : '';
   return el(
     'div',
     { class: 'pager' },
     el('button', { type: 'button', class: 'arrow', title: 'Previous week (←)', 'aria-label': 'Previous week', onclick: () => shiftWeek(-1) }, '‹'),
-    el('div', { class: 'range' }, `${fmtShort(state.weekStart)} – ${fmtShort(addDays(state.weekStart, 6))}`, el('small', {}, n >= 1 && n <= total ? `Week ${n} of ${total} · ${relative}` : relative)),
+    el('div', { class: 'range' }, `${fmtShort(state.weekStart)} – ${fmtShort(addDays(state.weekStart, 6))}`, el('small', {}, where ? `${where} · ${relative}` : relative)),
     el('button', { type: 'button', class: 'arrow', title: 'Next week (→)', 'aria-label': 'Next week', onclick: () => shiftWeek(1) }, '›'),
     el('button', { type: 'button', class: 'today', disabled: offset === 0, onclick: () => shiftWeek(0) }, 'Today'),
     state.view === 'week' && el('span', { class: 'pager-info' }, infoTip(CARD_KEYS, 'Keyboard keys')),
@@ -589,6 +604,21 @@ function renderWeek() {
       el('div', { class: 'day-items' }, dayItems.map((i) => renderCard(i))),
     );
   });
+  // A past semester's assignments aren't kept: say so instead of showing an empty week.
+  const semester = semesterOfWeek(start);
+  if (isPastSemester(semester)) {
+    return el(
+      'div',
+      {},
+      renderPager(),
+      el(
+        'div',
+        { class: 'empty' },
+        `${semester.name} is a past semester; its assignments aren’t kept. `,
+        el('button', { type: 'button', onclick: () => ((state.view = prefs.view = 'time'), savePrefs(), switchSemester(semester.id)) }, 'See its time'),
+      ),
+    );
+  }
   return el('div', {}, renderPager(), el('div', { class: `week${showSunday ? '' : ' no-sunday'}` }, days));
 }
 
@@ -779,18 +809,19 @@ document.querySelectorAll('[data-close]').forEach((b) =>
 async function openSettings() {
   const config = await api('/api/config');
   const form = $('#settingsForm').elements;
-  for (const key of ['canvasBaseUrl', 'canvasFeedUrl', 'calendarFeedUrls', 'semesterStart', 'semesterEnd', 'semesterName']) form[key].value = config[key] || '';
+  for (const key of ['canvasBaseUrl', 'canvasFeedUrl', 'calendarFeedUrls']) form[key].value = config[key] || '';
   form.canvasToken.value = '';
   form.clearCanvasToken.checked = false;
   $('#tokenStatus').textContent = config.hasCanvasToken ? 'A token is saved. Leave blank to keep it.' : 'No token saved.';
 
   const originals = [...new Set(state.items.map((i) => i.courseOriginal))].sort();
+  // Classes with logged time that no calendar lists anymore, so they can still be renamed or recolored.
+  const pastOriginals = [...new Set(state.timeLog.map((t) => t.courseOriginal))].filter((o) => !originals.includes(o) && o !== 'Other').sort();
   $('#courseNames').replaceChildren(
-    ...(originals.length
-      ? originals.flatMap((original) => courseRow(original, config))
-      : [el('small', {}, 'Courses appear here after your first sync.')]),
+    ...(originals.length ? originals.flatMap((original) => courseRow(original, config)) : [el('small', {}, 'Courses appear here after your first sync.')]),
+    ...(pastOriginals.length ? [el('div', { class: 'course-names-sub' }, 'Past classes'), ...pastOriginals.flatMap((original) => courseRow(original, config))] : []),
   );
-  $('#semesterError').hidden = true;
+  renderSemesterList();
   $('#settingsError').hidden = true;
   markClean($('#settingsForm'));
   syncSnapshot = sourceSettings();
@@ -799,7 +830,7 @@ async function openSettings() {
 }
 
 // Only source and semester changes need a sync; renaming or recoloring courses just saves.
-const SYNC_KEYS = ['canvasBaseUrl', 'canvasToken', 'canvasFeedUrl', 'calendarFeedUrls', 'semesterStart', 'semesterEnd'];
+const SYNC_KEYS = ['canvasBaseUrl', 'canvasToken', 'canvasFeedUrl', 'calendarFeedUrls'];
 let syncSnapshot = '';
 const sourceSettings = () => {
   const form = $('#settingsForm').elements;
@@ -852,30 +883,14 @@ function courseRow(original, config) {
   return [label, nameInput, field, reset];
 }
 $('#settingsBtn').addEventListener('click', openSettings);
-$('#newSemesterBtn').addEventListener('click', () => {
-  if (!confirmDiscard($('#settingsDialog'))) return;
-  $('#settingsDialog').close();
-  if (state.view !== 'time') {
-    state.view = prefs.view = 'time';
-    savePrefs();
-    render();
-  }
-  openNewSemester();
-});
+$('#addSemesterBtn').addEventListener('click', () => openSemesterDialog());
 const settingsSaving = {};
 $('#settingsForm').addEventListener('submit', (e) => {
   if (e.submitter?.value !== 'save') return;
   e.preventDefault(); // close only once it's saved
   const form = $('#settingsForm').elements;
-  // An end before the start would hide every assignment.
-  if (form.semesterStart.value && form.semesterEnd.value && form.semesterEnd.value < form.semesterStart.value) {
-    $('#semesterError').textContent = 'The end date is before the start date.';
-    $('#semesterError').hidden = false;
-    $('#semesterError').scrollIntoView({ block: 'nearest' });
-    return;
-  }
   const body = { clearCanvasToken: form.clearCanvasToken.checked };
-  for (const key of ['canvasBaseUrl', 'canvasToken', 'canvasFeedUrl', 'calendarFeedUrls', 'semesterStart', 'semesterEnd', 'semesterName']) body[key] = form[key].value;
+  for (const key of ['canvasBaseUrl', 'canvasToken', 'canvasFeedUrl', 'calendarFeedUrls']) body[key] = form[key].value;
   body.courseNames = Object.fromEntries([...document.querySelectorAll('#courseNames .course-name')].map((input) => [input.dataset.original, input.value]));
   // Only colors the user picked are saved; '' tells the server to go back to automatic.
   body.courseColors = Object.fromEntries(
@@ -897,7 +912,7 @@ $('#settingsForm').addEventListener('submit', (e) => {
     showToast('Saved settings');
   });
 });
-$('#settingsForm').addEventListener('input', () => ($('#semesterError').hidden = $('#settingsError').hidden = true));
+$('#settingsForm').addEventListener('input', () => ($('#settingsError').hidden = true));
 
 // ---------- themes ----------
 
@@ -1279,22 +1294,31 @@ function openLogPopover(item, anchor) {
 
 // ----- Time view -----
 
-// What the Time view shows: the current semester, or a saved past one (read-only, never synced).
-const viewedSemester = () => (state.view === 'time' && state.pastSemesters.find((s) => s.id === state.semesterView)) || null;
-function timeSource(past = viewedSemester()) {
-  return past
-    ? { past, timeLog: past.timeLog, weekCounts: past.weekCounts, semester: { start: past.start, end: past.end }, items: past.items }
-    : { past: null, timeLog: state.timeLog, weekCounts: state.weekCounts, semester: state.semester, items: state.items };
+// The semester the Time view shows: the one picked (or followed by the pager), else the current one.
+const viewedSemester = () => state.semesters.find((s) => s.id === state.semesterView) || state.semester;
+// A semester's time: the log entries in its weeks. Only the current semester has assignments; others use
+// the saved titles of assignments with logged time.
+function timeSource(semester = viewedSemester()) {
+  const current = !semester || semester.id === state.semester?.id;
+  if (!semester) return { semester: null, current, timeLog: state.timeLog, weekCounts: state.weekCounts, items: state.items };
+  const first = weekKeyOf(semester.start);
+  const last = weekKeyOf(semester.end);
+  const timeLog = state.timeLog.filter((t) => {
+    const week = weekKeyOf(t.date);
+    return week >= first && week <= last;
+  });
+  // Another semester's assignments: only the saved ones with time in its weeks (their classes and titles).
+  const items = current ? state.items : state.assignmentInfo.filter((i) => timeLog.some((t) => t.itemId === i.id));
+  return { semester, current, timeLog, weekCounts: state.weekCounts, items };
 }
 
 // The semester's Monday-start weeks up to the current one. Only finished weeks can count toward averages.
-// A past semester's weeks are all finished.
-function semesterWeeks(semester = state.semester, past = false) {
+function semesterWeeks(semester = state.semester) {
   const { start, end } = semester || {};
   if (!start || !end) return { weeks: [], total: 0 };
   const first = startOfWeek(parseDateKey(start));
   const last = startOfWeek(parseDateKey(end));
-  const current = past ? addDays(last, 7) : startOfWeek(new Date());
+  const current = startOfWeek(new Date());
   const total = Math.round((last - first) / (7 * 864e5)) + 1; // round: DST makes some weeks an hour short
   const weeks = [];
   for (let w = first, n = 1; w <= last && w <= current; w = addDays(w, 7), n++) {
@@ -1309,7 +1333,7 @@ function timeCourses(src = timeSource(), allCourses = false) {
   const byName = new Map();
   for (const item of src.items) if (item.course !== 'Other' && !byName.has(item.course)) byName.set(item.course, courseColorOf(item));
   for (const t of src.timeLog) if (!byName.has(t.course)) byName.set(t.course, courseColorOf(t));
-  const filter = !src.past && !allCourses && state.course;
+  const filter = src.current && !allCourses && state.course;
   return [...byName]
     .filter(([course]) => !filter || course === filter)
     .sort(([a], [b]) => a.localeCompare(b))
@@ -1326,14 +1350,14 @@ const splitCellKey = (key) => [key.slice(0, 10), key.slice(11)];
 // unless the semester's weekCounts overrides it. Edit mode's unsaved changes (state.timeEdit) are included
 // for the current semester (not with allCourses, which is for comparing semesters).
 function timeTable(src = timeSource(), { allCourses = false } = {}) {
-  const { weeks, total, first, end } = semesterWeeks(src.semester, Boolean(src.past));
+  const { weeks, total, first, end } = semesterWeeks(src.semester);
   const courses = timeCourses(src, allCourses);
   const minutes = new Map(weeks.map((w) => [w.key, new Map()]));
   for (const t of src.timeLog) {
     const row = minutes.get(dateKey(startOfWeek(parseDateKey(t.date))));
     if (row) row.set(t.course, (row.get(t.course) || 0) + t.minutes);
   }
-  const edit = src.past || allCourses ? null : state.timeEdit;
+  const edit = allCourses ? null : state.timeEdit;
   const logged = (week, course) => minutes.get(week.key)?.get(course) || 0;
   const get = (week, course) => edit?.totals.get(cellKey(week, course)) ?? logged(week, course);
   const complete = weeks.filter((w) => w.complete);
@@ -1718,29 +1742,32 @@ function scrollingTable(wrapClass, banner, table) {
 
 function renderTime() {
   const src = timeSource();
-  const { past } = src;
+  const shown = src.semester;
+  const past = isPastSemester(shown) ? shown : null;
   const table = timeTable(src);
   const { weeks, complete, courses, get, counts, stats } = table;
-  const editing = !past && Boolean(state.timeEdit);
+  const editing = Boolean(state.timeEdit);
   const current = weeks.find((w) => !w.complete);
-  const selectedKey = past ? pastWeek(table).key : dateKey(state.weekStart);
+  const selectedKey = dateKey(state.weekStart);
+  // The current semester has ended and nothing comes after it yet.
+  const needsNext = src.current && shown && weeks.length > 0 && !current && !state.semesters.some((s) => s.start > shown.start);
 
   let heading;
-  if (past) heading = `${past.name} · ${fmtShort(table.first)} – ${fmtShort(table.end)}`;
-  else if (!table.total) heading = 'Set your semester dates in Settings';
-  else if (!weeks.length) heading = `${currentSemesterName()} starts ${fmtShort(table.first)}`;
-  else if (!current) heading = `${currentSemesterName()} ended · ${weeks.length} weeks`;
-  else heading = `${currentSemesterName()} · ${fmtShort(table.first)} – ${fmtShort(table.end)}`;
+  if (!shown) heading = 'No semesters yet';
+  else if (!weeks.length) heading = `${shown.name} starts ${fmtShort(table.first)}`;
+  else if (!current && src.current) heading = `${shown.name} ended · ${weeks.length} weeks`;
+  else heading = `${shown.name} · ${fmtShort(table.first)} – ${fmtShort(table.end)}`;
 
   const head = el(
     'div',
     { class: 'time-head' },
     semesterPicker(heading, editing),
     past && el('span', { class: 'badge' }, 'Past semester', infoTip(PAST_INFO, 'About past semesters')),
-    past && el('button', { type: 'button', 'data-focus': 'editsemester', onclick: () => openEditSemester(past) }, 'Edit semester'),
+    isUpcomingSemester(shown) && el('span', { class: 'badge' }, 'Upcoming'),
+    shown && el('button', { type: 'button', 'data-focus': 'editsemester', disabled: editing, onclick: () => openSemesterDialog(shown) }, 'Edit semester'),
     el('div', { class: 'spacer' }),
-    // Nudge once the semester is over (it's always in the semester menu too).
-    !past && weeks.length > 0 && !current && el('button', { type: 'button', 'data-focus': 'newsemester', onclick: openNewSemester }, 'Start next semester'),
+    // Nudge once the semester is over (adding one is always in the semester menu too).
+    (needsNext || !shown) && el('button', { type: 'button', 'data-focus': 'newsemester', onclick: () => openSemesterDialog() }, needsNext ? 'Add next semester' : 'Add a semester'),
     el(
       'button',
       {
@@ -1751,17 +1778,23 @@ function renderTime() {
       },
       'Copy report',
     ),
-    !past && el('button', { type: 'button', class: 'primary', 'data-focus': 'logtime', onclick: () => openTimeDialog() }, '+ Log time'),
+    el('button', { type: 'button', class: 'primary', 'data-focus': 'logtime', onclick: logTimeHere }, '+ Log time'),
   );
 
-  const pager = past ? null : renderPager();
+  const pager = renderPager();
+  const entries = () => [
+    el('div', { class: 'time-head' }, el('h2', { id: 'entriesHead', tabindex: -1 }, `Entries · ${fmtShort(state.weekStart)} – ${fmtShort(addDays(state.weekStart, 6))}`)),
+    renderTimeEntries(state.weekStart),
+  ];
+  // No semesters: weeks and averages need one, but logged time still shows week by week.
+  if (!shown) return el('div', { class: 'time-view' }, pager, head, el('div', { class: 'empty' }, 'Add a semester to see weekly totals and averages.'), entries());
   if (!courses.length) {
     return el(
       'div',
       { class: 'time-view' },
       pager,
       head,
-      el('div', { class: 'empty' }, past ? 'No time was logged this semester.' : 'No courses yet. They appear here after your first sync.'),
+      el('div', { class: 'empty' }, src.current ? 'No courses yet. They appear here after your first sync.' : 'No time was logged this semester.'),
       renderCompare(),
     );
   }
@@ -1779,7 +1812,7 @@ function renderTime() {
         el(
           'div',
           { class: 'sub' },
-          past ? el('span', {}, `${s.countedWeeks} week${s.countedWeeks === 1 ? '' : 's'}`) : el('span', {}, 'This week ', el('b', {}, `${fmtHours(s.thisWeek)} h`)),
+          src.current ? el('span', {}, 'This week ', el('b', {}, `${fmtHours(s.thisWeek)} h`)) : el('span', {}, `${s.countedWeeks} week${s.countedWeeks === 1 ? '' : 's'}`),
           el('span', {}, 'Total ', el('b', {}, `${fmtHours(s.total)} h`)),
         ),
       );
@@ -1805,8 +1838,7 @@ function renderTime() {
         class: [w.complete ? '' : 'current', w.key === selectedKey ? 'selected' : ''].join(' ').trim(),
         title: 'Show this week’s entries',
         onclick: () => {
-          if (past) state.pastWeek = w.key;
-          else state.weekStart = w.start;
+          state.weekStart = w.start;
           render();
         },
       },
@@ -1818,19 +1850,17 @@ function renderTime() {
         const text = v ? fmtHours(v) : counted ? '0' : '—';
         // A week whose counting the user set by hand (in Edit weeks or this cell's editor): a corner dot.
         const handSet = !v && w.complete && src.weekCounts[w.key]?.[course] != null;
-        const editingCell = !past && state.cellEdit?.key === key;
+        const editingCell = state.cellEdit?.key === key;
         return el(
           'td',
           {
-            class: `cell${past ? '' : ' editable'}${v ? '' : ' zero'}${editingCell ? ' cell-edit' : ''}`,
+            class: `cell editable${v ? '' : ' zero'}${editingCell ? ' cell-edit' : ''}`,
             style: `--course: ${color}; --a: ${((v / max) * 0.3).toFixed(3)}`,
-            title: past || editingCell ? null : `Change ${course}’s hours for week ${w.n}`,
-            onclick: past
-              ? null
-              : (e) => {
-                  e.stopPropagation();
-                  if (!editingCell) startCellEdit(w, course);
-                },
+            title: editingCell ? null : `Change ${course}’s hours for week ${w.n}`,
+            onclick: (e) => {
+              e.stopPropagation();
+              if (!editingCell) startCellEdit(w, course);
+            },
           },
           el('span', { class: 'bar' }),
           handSet &&
@@ -1881,7 +1911,7 @@ function renderTime() {
     { class: 'time-head' },
     el('h2', {}, 'Week by week (hours)'),
     el('div', { class: 'spacer' }),
-    past || !weeks.length
+    !weeks.length
       ? null
       : editing
         ? [
@@ -1891,7 +1921,6 @@ function renderTime() {
         : el('button', { type: 'button', 'data-focus': 'editweeks', onclick: startTimeEdit }, 'Edit weeks'),
   );
 
-  const entriesWeek = past ? pastWeek(table).start : state.weekStart;
   return el(
     'div',
     { class: 'time-view' },
@@ -1900,22 +1929,37 @@ function renderTime() {
     tiles,
     tableHead,
     weekTable,
-    el('div', { class: 'time-head' }, el('h2', { id: 'entriesHead', tabindex: -1 }, `Entries · ${fmtShort(entriesWeek)} – ${fmtShort(addDays(entriesWeek, 6))}`)),
-    renderTimeEntries(src, entriesWeek),
+    entries(),
     renderCompare(),
   );
 }
 
-// ----- Semesters: switching, past semesters, comparing -----
+// ----- Semesters: named date ranges over the one time log -----
 
 const PAST_INFO =
-  'A past semester keeps the time you logged, as it was when you started the next semester. It doesn’t sync with your calendars, and its time entries can’t be changed. Edit semester renames it or changes its dates.';
-const currentSemesterName = () => state.semester?.name || 'Semester';
-const NEW_SEMESTER = '__new';
+  'A past semester’s assignments aren’t kept (they never sync), but its time is: log, edit, or delete entries the same as now. Edit semester renames it or changes its dates.';
+const ADD_SEMESTER = '__add';
+const weekKeyOf = (key) => dateKey(startOfWeek(parseDateKey(key)));
+const fmtRange = (s) => `${fmtShort(parseDateKey(s.start))} – ${fmtShort(parseDateKey(s.end))}`;
+const isPastSemester = (s) => Boolean(s && state.semester && s.id !== state.semester.id && s.start < state.semester.start);
+const isUpcomingSemester = (s) => Boolean(s && state.semester && s.id !== state.semester.id && s.start > state.semester.start);
 
-// The Time view's heading is a menu: this semester, each past semester, and "Start a new semester…".
+// The semester a week (its Monday) belongs to, if any. Semesters own whole weeks and never share one.
+function semesterOfWeek(monday) {
+  const key = dateKey(monday);
+  return state.semesters.find((s) => key >= weekKeyOf(s.start) && key <= weekKeyOf(s.end)) || null;
+}
+
+// Every week of a semester's dates, numbered from 1 (semesterWeeks() stops at the current week).
+function allWeeksOf(start, end) {
+  const weeks = [];
+  for (let w = startOfWeek(parseDateKey(start)), n = 1; w <= startOfWeek(parseDateKey(end)); w = addDays(w, 7), n++) weeks.push({ key: dateKey(w), start: w, n });
+  return weeks;
+}
+
+// The Time view's heading is a menu of every semester (newest first) and "Add a semester…".
 function semesterPicker(heading, editing) {
-  const past = [...state.pastSemesters].sort((a, b) => b.start.localeCompare(a.start));
+  const shown = viewedSemester();
   const select = el(
     'select',
     {
@@ -1925,41 +1969,48 @@ function semesterPicker(heading, editing) {
       disabled: editing,
       title: editing ? 'Finish editing first' : 'Switch semesters',
       onchange: (e) => {
-        if (e.target.value === NEW_SEMESTER) {
-          e.target.value = state.semesterView || '';
-          return openNewSemester();
+        if (e.target.value === ADD_SEMESTER) {
+          e.target.value = shown?.id || '';
+          return openSemesterDialog();
         }
-        switchSemester(e.target.value || null);
+        switchSemester(e.target.value);
       },
     },
-    el('option', { value: '' }, viewedSemester() ? state.semester?.name || 'This semester' : heading),
-    past.length > 0 && el('optgroup', { label: 'Past semesters' }, past.map((s) => el('option', { value: s.id }, s.id === state.semesterView ? heading : s.name))),
-    el('option', { value: NEW_SEMESTER }, 'Start a new semester…'),
+    !shown && el('option', { value: '' }, heading),
+    [...state.semesters]
+      .sort((a, b) => b.start.localeCompare(a.start))
+      .map((s) => el('option', { value: s.id }, s.id === shown?.id ? heading : `${s.name}${s.id === state.semester?.id ? ' (current)' : ''}`)),
+    el('option', { value: ADD_SEMESTER }, 'Add a semester…'),
   );
-  select.value = state.semesterView || '';
+  select.value = shown?.id || '';
   return el('h2', { class: 'semester-head' }, select);
 }
 
+// Show a semester in the Time view: this week for the current one, otherwise its last week (or, for an
+// upcoming one, its first).
 function switchSemester(id) {
-  state.semesterView = id;
-  state.pastWeek = null;
+  const semester = state.semesters.find((s) => s.id === id);
+  state.semesterView = semester && semester.id !== state.semester?.id ? semester.id : null;
   state.cellEdit = null;
+  if (!state.semesterView) state.weekStart = startOfWeek(new Date());
+  else {
+    const weeks = allWeeksOf(semester.start, semester.end);
+    const thisWeek = startOfWeek(new Date());
+    state.weekStart = isUpcomingSemester(semester) ? weeks[0].start : [...weeks].reverse().find((w) => w.start <= thisWeek)?.start || weeks[0].start;
+  }
   render();
   setTimeout(() => document.querySelector('[data-focus="semester"]')?.focus());
 }
 
-// The week picked in a past semester's table (its last week to begin with).
-function pastWeek(table) {
-  return table.weeks.find((w) => w.key === state.pastWeek) || table.weeks.at(-1) || { key: '', start: parseDateKey(table.src.semester.start) };
-}
-
-// ← → in a past semester move the picked week (there's no pager).
-function shiftPastWeek(step) {
-  const table = timeTable();
-  const i = table.weeks.indexOf(pastWeek(table)) + step;
-  if (i < 0 || i >= table.weeks.length) return;
-  state.pastWeek = table.weeks[i].key;
-  render();
+// + Log time in a semester other than the current one starts on its last day (or today, if earlier).
+function logTimeHere() {
+  openTimeDialog();
+  const shown = viewedSemester();
+  if (shown && shown.id !== state.semester?.id && shown.start <= dateKey(new Date())) {
+    const f = $('#timeForm').elements;
+    f.date.value = shown.end < dateKey(new Date()) ? shown.end : dateKey(new Date());
+    markClean($('#timeForm'));
+  }
 }
 
 // One row of the semester comparison.
@@ -1977,36 +2028,39 @@ function semesterSummary(src) {
   };
 }
 
-// Every semester side by side (once there's a past one). Clicking a row switches to that semester.
+// Every semester side by side (once there are two). Clicking a row switches to that semester.
 function renderCompare() {
-  if (!state.pastSemesters.length) return null;
-  const list = [
-    { id: null, name: state.semester?.name || 'This semester', src: timeSource(null) },
-    ...[...state.pastSemesters].sort((a, b) => b.start.localeCompare(a.start)).map((s) => ({ id: s.id, name: s.name, src: timeSource(s) })),
-  ];
-  const dash = el('span', { class: 'muted' }, '—');
-  const rows = list.map(({ id, name, src }) => {
-    const s = semesterSummary(src);
-    const { start, end } = src.semester || {};
-    return el(
-      'tr',
-      {
-        class: (state.semesterView || null) === id ? 'selected' : '',
-        title: `Show ${name}`,
-        onclick: () => (state.timeEdit ? showToast('Finish editing weeks first') : switchSemester(id)),
-      },
-      el('td', {}, name, start && end ? el('span', { class: 'wk' }, `${fmtShort(parseDateKey(start))} – ${fmtShort(parseDateKey(end))}`) : null),
-      el('td', {}, s.weeks ? `${s.weeks}${s.finished ? '' : ' so far'}` : dash.cloneNode(true)),
-      el('td', {}, s.classes || dash.cloneNode(true)),
-      el('td', {}, s.total ? `${fmtHours(s.total)} h` : dash.cloneNode(true)),
-      el('td', {}, s.average == null ? dash.cloneNode(true) : `${fmtHours(s.average)} h`),
-      el('td', {}, s.busiest ? [`${fmtHours(s.busiest.minutes)} h`, el('span', { class: 'wk' }, `week ${s.busiest.week.n}`)] : dash.cloneNode(true)),
-    );
-  });
+  if (state.semesters.length < 2) return null;
+  const shown = viewedSemester();
+  const dash = () => el('span', { class: 'muted' }, '—');
+  const rows = [...state.semesters]
+    .sort((a, b) => b.start.localeCompare(a.start))
+    .map((semester) => {
+      const s = semesterSummary(timeSource(semester));
+      return el(
+        'tr',
+        {
+          class: shown?.id === semester.id ? 'selected' : '',
+          title: `Show ${semester.name}`,
+          onclick: () => (state.timeEdit ? showToast('Finish editing weeks first') : switchSemester(semester.id)),
+        },
+        el('td', {}, semester.name, semester.id === state.semester?.id ? el('span', { class: 'wk' }, 'current') : null, el('span', { class: 'wk' }, fmtRange(semester))),
+        el('td', {}, s.weeks ? `${s.weeks}${s.finished ? '' : ' so far'}` : dash()),
+        el('td', {}, s.classes || dash()),
+        el('td', {}, s.total ? `${fmtHours(s.total)} h` : dash()),
+        el('td', {}, s.average == null ? dash() : `${fmtHours(s.average)} h`),
+        el('td', {}, s.busiest ? [`${fmtHours(s.busiest.minutes)} h`, el('span', { class: 'wk' }, `week ${s.busiest.week.n}`)] : dash()),
+      );
+    });
   return el(
     'div',
     { class: 'compare' },
-    el('div', { class: 'time-head' }, el('h2', {}, 'Compare semesters'), infoTip('Each semester’s weekly average counts its finished weeks, the same way as the week-by-week table. Totals count all classes, whatever the course filter is.', 'How semesters are compared')),
+    el(
+      'div',
+      { class: 'time-head' },
+      el('h2', {}, 'Compare semesters'),
+      infoTip('Each semester’s weekly average counts its finished weeks, the same way as the week-by-week table. Totals count all classes, whatever the course filter is.', 'How semesters are compared'),
+    ),
     scrollingTable(
       'table-wrap',
       null,
@@ -2020,7 +2074,7 @@ function renderCompare() {
   );
 }
 
-// ----- Start a new semester -----
+// ----- Add or edit a semester (a name and dates; time is never moved or deleted) -----
 
 // A name from the middle of a semester's dates: "Spring 2027", "Summer 2027", "Fall 2027".
 function suggestSemesterName(start, end) {
@@ -2030,92 +2084,6 @@ function suggestSemesterName(start, end) {
   const month = mid.getMonth();
   return `${month <= 4 ? 'Spring' : month <= 6 ? 'Summer' : 'Fall'} ${mid.getFullYear()}`;
 }
-// The semester being finished keeps its name from Settings, or gets one from its dates (as the server does).
-function finishingSemesterName(moving) {
-  if (state.semester?.name) return state.semester.name;
-  const dates = moving.map((t) => t.date).sort();
-  return suggestSemesterName(state.semester?.start || dates[0], state.semester?.end || dates.at(-1));
-}
-
-// Time that would move to the past semester: entries dated before the new start (all of them without one).
-const movingEntries = (nextStart) => state.timeLog.filter((t) => !nextStart || t.date < nextStart);
-
-// The new semester's name follows its dates until it's typed over.
-let newSemesterNameTyped = false;
-function updateNewSemesterSummary() {
-  const f = $('#semesterForm').elements;
-  if (!newSemesterNameTyped && (f.nextStart.value || f.nextEnd.value)) f.name.value = suggestSemesterName(f.nextStart.value, f.nextEnd.value);
-  const moving = movingEntries(f.nextStart.value);
-  const minutes = moving.reduce((acc, t) => acc + t.minutes, 0);
-  const classes = new Set(moving.map((t) => t.course)).size;
-  const staying = state.timeLog.length - moving.length;
-  $('#semesterSummary').textContent = moving.length
-    ? `Saves ${fmtHours(minutes)} h from ${classes} class${classes === 1 ? '' : 'es'} as “${finishingSemesterName(moving)}”.` +
-      (staying ? ` ${staying} entr${staying === 1 ? 'y' : 'ies'} on or after the new start stay${staying === 1 ? 's' : ''} in the new semester.` : '')
-    : 'No time to save yet, so only the semester’s name and dates change.';
-}
-
-function openNewSemester() {
-  if (state.timeEdit) return showToast('Finish editing weeks first');
-  const form = $('#semesterForm');
-  form.reset();
-  newSemesterNameTyped = false;
-  form.elements.name.value = '';
-  $('#newSemesterError').hidden = true;
-  updateNewSemesterSummary();
-  markClean(form);
-  showDialog($('#semesterDialog'), 'semester');
-  form.elements.name.focus();
-}
-$('#semesterForm').elements.name.addEventListener('input', () => (newSemesterNameTyped = true));
-$('#semesterForm').addEventListener('input', () => {
-  $('#newSemesterError').hidden = true;
-  updateNewSemesterSummary();
-});
-$('#semesterDialog h2').append(
-  infoTip(
-    'Time logged before the new start date (all of it if you leave the start blank) moves to a past semester, named as in Settings (or from its dates), with the names of the assignments it was for. ' +
-      'Past semesters don’t sync, and their time can’t be changed; pick one from the Time tab’s semester menu, where Edit semester renames it or changes its dates. ' +
-      'Checkmarks, notes, and hidden items for the old semester’s assignments are cleared, and the new dates replace the ones in Settings.',
-    'What starting a new semester does',
-  ),
-);
-const semesterSaving = {};
-$('#semesterForm').addEventListener('submit', (e) => {
-  if (e.submitter?.value !== 'save') return;
-  e.preventDefault(); // close only once it's saved
-  const f = $('#semesterForm').elements;
-  const showError = (message, field) => {
-    $('#newSemesterError').textContent = message;
-    $('#newSemesterError').hidden = false;
-    field?.focus();
-  };
-  const moving = movingEntries(f.nextStart.value);
-  const name = f.name.value.trim();
-  if (!name) return showError('Name the new semester.', f.name);
-  if (f.nextStart.value && f.nextEnd.value && f.nextEnd.value < f.nextStart.value) return showError('The end date is before the start date.');
-  once(semesterSaving, e.submitter, async () => {
-    let result;
-    try {
-      result = await api('/api/semesters', { method: 'POST', body: { name, nextStart: f.nextStart.value, nextEnd: f.nextEnd.value } });
-    } catch (err) {
-      return showError(`Couldn’t start the new semester: ${err.message}`);
-    }
-    $('#semesterDialog').close();
-    swallowInput();
-    Object.assign(state, { semesterView: null, timeEdit: null, cellEdit: null, weekStart: startOfWeek(new Date()) });
-    await load(true, { quiet: true }); // the new semester's assignments
-    const minutes = moving.reduce((acc, t) => acc + t.minutes, 0);
-    showToast(
-      `Started ${name}`,
-      result.saved ? [{ text: `Saved ${result.saved.name} · ${fmtHours(minutes)} h. Find it in the Time tab’s semester menu.` }] : [],
-    );
-  });
-});
-
-// ----- Edit a past semester: its name and dates (its time entries stay read-only) -----
-
-const weekKeyOf = (dateKeyText) => dateKey(startOfWeek(parseDateKey(dateKeyText)));
 
 // "week 3 (Sep 7 – Sep 13)" or "weeks 1–2 (Aug 24 – Sep 6) and 16 (Dec 7 – Dec 13)".
 function fmtWeekList(weeks) {
@@ -2126,66 +2094,65 @@ function fmtWeekList(weeks) {
     else runs.push([w]);
   }
   const parts = runs.map((run) => `${run[0].n}${run.length > 1 ? `–${run.at(-1).n}` : ''} (${fmtShort(run[0].start)} – ${fmtShort(addDays(run.at(-1).start, 6))})`);
-  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ') + (parts.length > 2 ? ',' : '')} and ${parts.at(-1)}` : parts[0];
   return `${weeks.length === 1 ? 'week' : 'weeks'} ${list}`;
 }
 
-// What new dates would do to a past semester, as the server will apply them: weeks that fall outside the
-// new dates lose their time; weeks they add start out empty (apart from entries already saved for them).
-function pastSemesterImpact(past, start, end) {
-  const before = timeTable(timeSource(past));
-  const oldKeys = new Set(before.weeks.map((w) => w.key));
-  const newKeys = new Set(semesterWeeks({ start, end }, true).weeks.map((w) => w.key));
-  const removed = before.weeks.filter((w) => !newKeys.has(w.key));
-  const removedKeys = new Set(removed.map((w) => w.key));
-  const lost = past.timeLog.filter((t) => removedKeys.has(weekKeyOf(t.date)));
-  const edited = {
-    ...past,
-    start,
-    end,
-    timeLog: past.timeLog.filter((t) => !removedKeys.has(weekKeyOf(t.date))),
-    weekCounts: Object.fromEntries(Object.entries(past.weekCounts).filter(([week]) => !removedKeys.has(week))),
-  };
-  const after = timeTable(timeSource(edited));
-  const added = after.weeks.filter((w) => !oldKeys.has(w.key));
-  const hasTime = (w) => after.courses.some(({ course }) => after.get(w, course));
-  return { before, after, removed, lost, addedEmpty: added.filter((w) => !hasTime(w)), addedWithTime: added.filter(hasTime) };
+const fmtAverage = (minutes) => (minutes == null ? 'no average yet' : `${fmtHours(minutes)} h / week`);
+const entriesIn = (weeks) => {
+  const keys = new Set(weeks.map((w) => w.key));
+  return state.timeLog.filter((t) => keys.has(weekKeyOf(t.date)));
+};
+const sumMinutes = (entries) => entries.reduce((acc, t) => acc + t.minutes, 0);
+
+// Why the dialog's semester can't be saved (the server checks the same), or ''.
+function semesterProblem(draft) {
+  if (!draft.start || !draft.end) return '';
+  if (draft.end < draft.start) return 'The end date is before the start date.';
+  const weeks = new Set(allWeeksOf(draft.start, draft.end).map((w) => w.key));
+  const clash = state.semesters.find((s) => s.id !== draft.id && allWeeksOf(s.start, s.end).some((w) => weeks.has(w.key)));
+  return clash ? `These dates share a week with ${clash.name} (${fmtRange(clash)}). Semesters can’t share a week.` : '';
 }
 
-const editSemester = { id: null, impact: null };
-const fmtAverage = (minutes) => (minutes == null ? 'no average' : `${fmtHours(minutes)} h / week`);
-
-function updateEditSemesterImpact() {
-  const past = state.pastSemesters.find((s) => s.id === editSemester.id);
-  const f = $('#pastSemesterForm').elements;
-  const box = $('#pastSemesterImpact');
-  const saveBtn = $('#pastSemesterSaveBtn');
-  editSemester.impact = null;
-  saveBtn.textContent = 'Save';
-  const { start, end } = { start: f.start.value, end: f.end.value };
-  if (!past || !start || !end || end < start || (start === past.start && end === past.end)) return box.replaceChildren();
-
-  const impact = (editSemester.impact = pastSemesterImpact(past, start, end));
-  const { before, after, removed, lost, addedEmpty, addedWithTime } = impact;
+// What new dates would change: weeks that leave the semester (their time stays in the log), weeks that
+// join it (empty, or with time already logged), and the averages before and after.
+function semesterImpact(old, draft) {
   const lines = [];
-  if (removed.length) {
-    const minutes = lost.reduce((acc, t) => acc + t.minutes, 0);
+  const after = timeTable(timeSource(draft), { allCourses: true });
+  const newWeeks = allWeeksOf(draft.start, draft.end);
+  if (!old) {
+    const already = entriesIn(newWeeks);
+    if (already.length) lines.push(el('p', {}, `This semester will include ${fmtHours(sumMinutes(already))} h already logged in its weeks.`));
+    if (after.allAverage != null) lines.push(el('p', {}, `Its average time will be ${fmtAverage(after.allAverage)}.`));
+    return lines;
+  }
+  const oldWeeks = allWeeksOf(old.start, old.end);
+  const newKeys = new Set(newWeeks.map((w) => w.key));
+  const oldKeys = new Set(oldWeeks.map((w) => w.key));
+  const leaving = oldWeeks.filter((w) => !newKeys.has(w.key));
+  const joining = newWeeks.filter((w) => !oldKeys.has(w.key));
+  const joiningWithTime = joining.filter((w) => entriesIn([w]).length);
+  const joiningEmpty = joining.filter((w) => !entriesIn([w]).length);
+  if (leaving.length) {
+    const lost = entriesIn(leaving);
     lines.push(
       el(
         'p',
-        { class: 'impact-warn' },
-        `⚠ This will delete all data from ${fmtWeekList(removed)}`,
-        lost.length ? `: ${fmtHours(minutes)} h in ${lost.length} entr${lost.length === 1 ? 'y' : 'ies'}. This can’t be undone.` : ' (no time was logged in them).',
+        { class: lost.length ? 'impact-warn' : '' },
+        `${lost.length ? '⚠ ' : ''}This will remove ${fmtWeekList(leaving)} from ${old.name}`,
+        lost.length
+          ? `: ${fmtHours(sumMinutes(lost))} h in ${lost.length} entr${lost.length === 1 ? 'y' : 'ies'} will no longer count toward it. That time stays in your log.`
+          : ' (no time was logged in them).',
       ),
     );
-    if (lost.length) saveBtn.textContent = `Delete ${fmtHours(minutes)} h and save`;
   }
-  if (addedEmpty.length) lines.push(el('p', {}, `This will create ${addedEmpty.length} week${addedEmpty.length === 1 ? '' : 's'} with no data: ${fmtWeekList(addedEmpty)}.`));
-  if (addedWithTime.length) lines.push(el('p', {}, `This will bring back ${fmtWeekList(addedWithTime)}, with time that was logged outside the old dates.`));
-  if (!removed.length && !addedEmpty.length && !addedWithTime.length) lines.push(el('p', {}, 'The weeks stay the same.'));
+  if (joiningEmpty.length) lines.push(el('p', {}, `This will create ${joiningEmpty.length} week${joiningEmpty.length === 1 ? '' : 's'} with no data: ${fmtWeekList(joiningEmpty)}.`));
+  if (joiningWithTime.length) lines.push(el('p', {}, `This will add ${fmtWeekList(joiningWithTime)}, with ${fmtHours(sumMinutes(entriesIn(joiningWithTime)))} h already logged.`));
+  if (!leaving.length && !joining.length) return lines;
 
-  // The average: all classes (the table's Total column), then any class whose own average changes.
-  const same = (a, b) => fmtAverage(a) === fmtAverage(b); // as shown, to 0.1 h
+  // The average: all classes (the table's Total column), then any class whose shown average changes.
+  const before = timeTable(timeSource(old), { allCourses: true });
+  const same = (a, b) => fmtAverage(a) === fmtAverage(b);
   lines.push(
     el(
       'p',
@@ -2195,70 +2162,136 @@ function updateEditSemesterImpact() {
         : `The new average time will be ${fmtAverage(after.allAverage)} (now ${fmtAverage(before.allAverage)}).`,
     ),
   );
-  const changes = before.courses
-    .map(({ course }) => [course, before.stats.get(course).average, after.stats.get(course)?.average ?? null])
+  const courses = [...new Set([...before.courses, ...after.courses].map((c) => c.course))].sort();
+  const changes = courses
+    .map((course) => [course, before.stats.get(course)?.average ?? null, after.stats.get(course)?.average ?? null])
     .filter(([, a, b]) => !same(a, b));
-  if (changes.length) {
-    lines.push(el('ul', { class: 'impact-classes' }, changes.map(([course, a, b]) => el('li', {}, `${course}: ${fmtAverage(b)} (now ${fmtAverage(a)})`))));
-  }
-  box.replaceChildren(...lines);
+  if (changes.length) lines.push(el('ul', { class: 'impact-classes' }, changes.map(([course, a, b]) => el('li', {}, `${course}: ${fmtAverage(b)} (now ${fmtAverage(a)})`))));
+  return lines;
 }
 
-function openEditSemester(past) {
-  const form = $('#pastSemesterForm');
-  form.reset();
-  editSemester.id = past.id;
-  const f = form.elements;
-  f.name.value = past.name;
-  f.start.max = f.end.max = dateKey(new Date()); // a past semester can't end after today
-  f.start.value = past.start;
-  f.end.value = past.end;
-  $('#pastSemesterError').hidden = true;
-  updateEditSemesterImpact();
-  markClean(form);
-  showDialog($('#pastSemesterDialog'), 'editsemester');
-  f.name.focus();
+const semesterDialog = { editing: null, nameTyped: false, problem: '' };
+
+function updateSemesterImpact() {
+  const f = $('#semesterForm').elements;
+  const old = semesterDialog.editing;
+  if (!old && !semesterDialog.nameTyped && (f.start.value || f.end.value)) f.name.value = suggestSemesterName(f.start.value, f.end.value);
+  const draft = { id: old?.id ?? '__new', name: f.name.value.trim(), start: f.start.value, end: f.end.value };
+  semesterDialog.problem = semesterProblem(draft);
+  const ready = draft.start && draft.end && !semesterDialog.problem && (!old || draft.start !== old.start || draft.end !== old.end);
+  $('#semesterImpact').replaceChildren(
+    ...(semesterDialog.problem ? [el('p', { class: 'impact-warn' }, semesterDialog.problem)] : ready ? semesterImpact(old, draft) : []),
+  );
 }
-$('#pastSemesterForm').addEventListener('input', () => {
-  $('#pastSemesterError').hidden = true;
-  updateEditSemesterImpact();
+
+// semester: the one to edit; none adds a semester.
+function openSemesterDialog(semester = null) {
+  if (state.timeEdit) return showToast('Finish editing weeks first');
+  const form = $('#semesterForm');
+  const f = form.elements;
+  form.reset();
+  semesterDialog.editing = semester;
+  semesterDialog.nameTyped = Boolean(semester);
+  $('#semesterDialogTitle').firstChild.textContent = semester ? 'Edit semester' : 'Add a semester';
+  $('#semesterSaveBtn').textContent = semester ? 'Save' : 'Add semester';
+  $('#semesterDeleteBtn').hidden = !semester;
+  f.name.value = semester?.name || '';
+  f.start.value = semester?.start || '';
+  f.end.value = semester?.end || '';
+  $('#semesterError').hidden = true;
+  updateSemesterImpact();
+  markClean(form);
+  showDialog($('#semesterDialog'), semester ? 'editsemester' : 'semester');
+  (semester ? f.name : form.querySelector('.dp-field')).focus();
+}
+$('#semesterForm').elements.name.addEventListener('input', () => (semesterDialog.nameTyped = true));
+$('#semesterForm').addEventListener('input', () => {
+  $('#semesterError').hidden = true;
+  updateSemesterImpact();
 });
-const editSemesterSaving = {};
-$('#pastSemesterForm').addEventListener('submit', (e) => {
+$('#semesterDialogTitle').append(
+  infoTip(
+    'A semester is a name and dates. The Time tab shows the time logged in its weeks, and only the current semester (and upcoming ones) show assignments. ' +
+      'Changing dates or deleting a semester never deletes time: it stays in your log. Semesters can’t share a week.',
+    'About semesters',
+  ),
+);
+
+// After any semester change: sync (the current semester decides which assignments show) and refresh
+// whatever lists semesters.
+async function semestersChanged() {
+  if (state.semesterView && !state.semesters.some((s) => s.id === state.semesterView)) state.semesterView = null;
+  await load(true, { quiet: true });
+  if (state.semesterView && !state.semesters.some((s) => s.id === state.semesterView)) state.semesterView = null;
+  if ($('#settingsDialog').open) renderSemesterList();
+  render();
+}
+
+const semesterSaving = {};
+$('#semesterForm').addEventListener('submit', (e) => {
   if (e.submitter?.value !== 'save') return;
   e.preventDefault(); // close only once it's saved
-  const f = $('#pastSemesterForm').elements;
+  const f = $('#semesterForm').elements;
   const showError = (message, field) => {
-    $('#pastSemesterError').textContent = message;
-    $('#pastSemesterError').hidden = false;
+    $('#semesterError').textContent = message;
+    $('#semesterError').hidden = false;
     field?.focus();
   };
-  const name = f.name.value.trim();
-  if (!name) return showError('Enter a name.', f.name);
-  if (!f.start.value || !f.end.value) return showError('Choose a start and end date.');
-  if (f.end.value < f.start.value) return showError('The end date is before the start date.');
-  const impact = editSemester.impact;
-  once(editSemesterSaving, e.submitter, async () => {
-    let result;
+  const old = semesterDialog.editing;
+  const body = { name: f.name.value.trim(), start: f.start.value, end: f.end.value };
+  if (!body.name) return showError('Enter a name.', f.name);
+  if (!body.start || !body.end) return showError('Choose a start and end date.');
+  if (semesterDialog.problem) return showError(semesterDialog.problem);
+  once(semesterSaving, e.submitter, async () => {
+    let saved;
     try {
-      result = await api(`/api/semesters/${encodeURIComponent(editSemester.id)}`, { method: 'PUT', body: { name, start: f.start.value, end: f.end.value } });
+      saved = await api(old ? `/api/semesters/${encodeURIComponent(old.id)}` : '/api/semesters', { method: old ? 'PUT' : 'POST', body });
     } catch (err) {
       return showError(`Couldn’t save: ${err.message}`);
     }
-    $('#pastSemesterDialog').close();
+    $('#semesterDialog').close();
     swallowInput();
-    state.pastWeek = null;
-    await load();
-    const lostMinutes = impact ? impact.lost.reduce((acc, t) => acc + t.minutes, 0) : 0;
-    showToast(
-      `Saved ${result.name}`,
-      [
-        impact && { text: `${fmtShort(parseDateKey(f.start.value))} – ${fmtShort(parseDateKey(f.end.value))} · ${fmtAverage(impact.after.allAverage)}` },
-        lostMinutes && { text: `Deleted ${fmtHours(lostMinutes)} h from ${fmtWeekList(impact.removed)}.` },
-      ].filter(Boolean),
-    );
+    await semestersChanged();
+    const t = timeTable(timeSource(state.semesters.find((s) => s.id === saved.id)), { allCourses: true });
+    showToast(`${old ? 'Saved' : 'Added'} ${saved.name}`, [{ text: `${fmtRange(saved)}${t.allAverage == null ? '' : ` · ${fmtAverage(t.allAverage)}`}` }]);
   });
 });
+$('#semesterDeleteBtn').addEventListener('click', async () => {
+  const old = semesterDialog.editing;
+  if (!old) return;
+  const minutes = sumMinutes(entriesIn(allWeeksOf(old.start, old.end)));
+  const kept = minutes ? ` Its ${fmtHours(minutes)} h of logged time stays in your log, and counts again if a semester covers those weeks.` : '';
+  if (!confirm(`Delete ${old.name}?${kept}`)) return;
+  try {
+    await api(`/api/semesters/${encodeURIComponent(old.id)}`, { method: 'DELETE' });
+  } catch (err) {
+    $('#semesterError').textContent = `Couldn’t delete: ${err.message}`;
+    $('#semesterError').hidden = false;
+    return;
+  }
+  $('#semesterDialog').close();
+  swallowInput();
+  await semestersChanged();
+  showToast(`Deleted ${old.name}`, minutes ? [{ text: `Its ${fmtHours(minutes)} h is still in your log.` }] : []);
+});
+
+// Settings' list of semesters (each opens the Add/Edit dialog on top of Settings).
+function renderSemesterList() {
+  const list = [...state.semesters].sort((a, b) => b.start.localeCompare(a.start));
+  $('#semesterList').replaceChildren(
+    ...(list.length
+      ? list.map((s) =>
+          el(
+            'div',
+            { class: 'semester-row' },
+            el('span', { class: 'name' }, s.name, s.id === state.semester?.id ? el('span', { class: 'wk' }, 'current') : null),
+            el('span', { class: 'dates' }, fmtRange(s)),
+            el('button', { type: 'button', 'data-focus': `semester:${s.id}`, onclick: () => openSemesterDialog(s) }, 'Edit'),
+          ),
+        )
+      : [el('small', {}, 'No semesters yet. Without one, every assignment shows and weekly averages are off.')]),
+  );
+}
 
 // The hours box for a cell being edited outside edit mode. Enter applies, Escape or clicking away cancels.
 // It floats over its cell (up = open above it), so the table's columns keep their widths.
@@ -2422,7 +2455,7 @@ function editRow(w, r, label, table) {
 // ----- Review dialog: what edit mode will save -----
 
 function reviewChanges() {
-  const table = timeTable(timeSource(null));
+  const table = timeTable();
   const weekByKey = new Map(table.weeks.map((w) => [w.key, w]));
   const order = (a, b) => a.week.n - b.week.n || a.course.localeCompare(b.course);
   const time = [...state.timeEdit.totals]
@@ -2530,7 +2563,7 @@ $('#reviewForm').addEventListener('submit', (e) => {
 });
 async function saveReview() {
   // Drop time rows that no longer add anything, so the defaults below see what will really be saved.
-  const before = timeTable(timeSource(null));
+  const before = timeTable();
   for (const [key, total] of state.timeEdit.totals) {
     const [weekKey, course] = splitCellKey(key);
     const week = before.weeks.find((w) => w.key === weekKey);
@@ -2573,19 +2606,20 @@ async function saveReview() {
   }
 }
 
-// A week's time entries. A past semester's are read-only (no Edit or Delete).
-function renderTimeEntries(src = timeSource(), weekStart = state.weekStart) {
+// A week's time entries, from the whole log (whichever semester the week is in).
+function renderTimeEntries(weekStart = state.weekStart) {
   const start = dateKey(weekStart);
   const end = dateKey(addDays(weekStart, 7));
-  const entries = src.timeLog
-    .filter((t) => t.date >= start && t.date < end && (src.past || !state.course || t.course === state.course))
+  const filter = !state.semesterView && state.course;
+  const entries = state.timeLog
+    .filter((t) => t.date >= start && t.date < end && (!filter || t.course === filter))
     .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
   if (!entries.length) return el('div', { class: 'empty small' }, 'No time logged this week.');
   return el(
     'div',
     { class: 'entries' },
     entries.map((t) => {
-      const item = t.itemId && src.items.find((i) => i.id === t.itemId);
+      const item = t.itemId && (state.items.find((i) => i.id === t.itemId) || state.assignmentInfo.find((i) => i.id === t.itemId));
       const title = t.title || item?.title || t.itemTitle || 'Study time';
       return el(
         'div',
@@ -2593,8 +2627,8 @@ function renderTimeEntries(src = timeSource(), weekStart = state.weekStart) {
         el('span', { class: 'when' }, t.wholeWeek ? `Week of ${fmtShort(parseDateKey(t.date))}` : fmtDay(parseDateKey(t.date))),
         el('div', { class: 'what' }, el('div', { class: 't' }, title), el('div', { class: 'm' }, [t.course, t.note].filter(Boolean).join(' · '))),
         el('span', { class: 'dur' }, fmtDuration(t.minutes)),
-        !src.past && el('button', { type: 'button', 'data-focus': `entry:${t.id}`, onclick: () => openTimeDialog(t) }, 'Edit'),
-        !src.past && el('button', { type: 'button', class: 'danger', onclick: () => deleteTimeEntry(t) }, 'Delete'),
+        el('button', { type: 'button', 'data-focus': `entry:${t.id}`, onclick: () => openTimeDialog(t) }, 'Edit'),
+        el('button', { type: 'button', class: 'danger', onclick: () => deleteTimeEntry(t) }, 'Delete'),
       );
     }),
   );
@@ -2613,7 +2647,7 @@ async function deleteTimeEntry(entry) {
 async function copyReport(button, { src, complete, courses, stats }) {
   const range = `${fmtShort(complete[0].start)} – ${fmtShort(addDays(complete.at(-1).start, 6))}`;
   const lines = [
-    `${src.past ? `${src.past.name}: a` : 'A'}verage weekly time, ${range} (${complete.length} full week${complete.length === 1 ? '' : 's'})`,
+    `${src.semester ? `${src.semester.name}: a` : 'A'}verage weekly time, ${range} (${complete.length} full week${complete.length === 1 ? '' : 's'})`,
     ...courses.map(({ course }) => {
       const s = stats.get(course);
       if (s.average == null) return `${course}: no time logged`;
@@ -2678,7 +2712,10 @@ function openTimeDialog(entry = null, preset = null) {
 function fillAssignmentOptions(selected) {
   const f = $('#timeForm').elements;
   const display = courseDisplay(f.course.value).course;
-  const items = state.items.filter((i) => i.course === display && i.kind !== 'event').sort(byDue);
+  const current = state.items.filter((i) => i.course === display && i.kind !== 'event');
+  // Plus assignments with logged time that no feed lists anymore (from past semesters).
+  const saved = state.assignmentInfo.filter((i) => i.course === display && !current.some((c) => c.id === i.id));
+  const items = [...current, ...saved].sort(byDue);
   const options = items.map((i) => el('option', { value: i.id }, i.due ? `${i.title} (due ${fmtShort(new Date(i.due))})` : i.title));
   // Keep an entry's assignment selectable even if it has dropped out of its feed.
   const entry = timeDialog.editing;
@@ -2804,10 +2841,6 @@ document.addEventListener('keydown', (e) => {
   if (e.target.matches('input, textarea, select')) return;
   if (moveCardFocus(e)) return;
   if (state.view === 'list' || e.target.closest('.table-wrap')) return;
-  if (viewedSemester()) {
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') shiftPastWeek(e.key === 'ArrowLeft' ? -1 : 1);
-    return;
-  }
   if (e.key === 'ArrowLeft') shiftWeek(-1);
   if (e.key === 'ArrowRight') shiftWeek(1);
 });
