@@ -761,3 +761,14 @@ table.weeks { border-collapse: collapse; width: 100%; font-variant-numeric: tabu
 .dp-foot { display: flex; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
 .dp-today, .dp-clear { padding: 3px 12px; font-size: 12px; border-radius: 12px; }
 .dp-today { margin-left: auto; }
+
+/* ---------- semesters (Time view) ---------- */
+
+/* The Time view's heading is the semester menu: this semester, past ones, and "Start a new semester…". */
+.time-head h2.semester-head { text-transform: none; letter-spacing: 0; }
+.semester-head select { font-size: 15px; font-weight: 600; color: var(--text); max-width: min(460px, 60vw); }
+.time-head .badge { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 8px; font-size: 12px; color: var(--muted); }
+.compare { display: flex; flex-direction: column; gap: 8px; }
+.compare-table td .wk:empty { display: none; }
+/* A past semester has no week pager above its heading. */
+.time-view > .time-head:first-child { margin-top: 16px; }

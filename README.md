@@ -5,6 +5,7 @@ A small app that runs on your own computer and pulls your assignments from **Can
 - **Week view**: a Monday–Sunday grid of everything due, color-coded by course.
 - **List view**: overdue, this week, later, and no due date.
 - **Time tracking**: log the time you spend on each assignment or studying. See your weekly hours and your average per week for each course, and copy a report at the end of the semester.
+- **Past semesters**: when a semester ends, save its time and start the next one. Look back at any past semester and compare them side by side.
 - Check items off, add notes, hide items that aren't real assignments, and add your own assignments.
 - Themes (light, dark, navy, or your own colors), and an app icon that matches your theme.
 
@@ -80,7 +81,7 @@ The course name comes from the event title when it ends in brackets (`Homework 3
 
 ### Semester
 
-Set the **Start** and **End** dates of your semester. Only assignments due between them are shown, and weekly time averages count from the start date. If you leave them blank, everything is shown and time averages are turned off.
+Set the **Start** and **End** dates of your semester. Only assignments due between them are shown, and weekly time averages count from the start date. If you leave them blank, everything is shown and time averages are turned off. When a semester is over, use **Start a new semester…** (see [Past semesters](#past-semesters)) instead of only changing the dates, so its time is kept.
 
 Click **Save & sync**. Your assignments appear in a few seconds, and a message says how many came from Canvas and from your calendars.
 
@@ -113,6 +114,13 @@ After the first sync, your courses appear in Settings under **Course names**. Yo
 - **Log time** has an optional **Title** for study time that isn't tied to an assignment.
 - **Copy report** copies each course's weekly average as plain text.
 
+### Past semesters
+
+- When a semester ends, choose **Start a new semester…** from the semester menu at the top of the **Time** tab (it's also in Settings, and a **Start next semester** button appears once the semester is over). Name the semester you're finishing (a name like "Fall 2026" is suggested), and enter the new semester's start and end dates.
+- Time logged before the new start date is saved as a past semester. Time logged on or after it stays in the new semester. Assignments from the old semester aren't kept, but the names of the ones you logged time for are. Their checkmarks, notes, and hidden status are cleared.
+- Pick a past semester from the same menu to look back at it. It looks just like the current semester, with its averages, week-by-week table, and each week's entries. Past semesters are read-only and never sync with your calendars. Use ← → to step through its weeks.
+- **Compare semesters**, at the bottom of the Time tab, lists every semester with its weeks, classes, total hours, weekly average, and busiest week. Click a row to open that semester.
+
 ### Themes
 
 Click 🎨 to switch themes: **System** (follows your computer's light or dark mode), **Light**, **Dark**, or **Navy**. **New theme** or **Duplicate** lets you pick your own six colors. The desktop shortcut's icon changes to match within a few seconds (macOS may need a moment longer to refresh it).
@@ -130,7 +138,7 @@ Then close the app's tab, wait a minute, and open it again. Your settings and da
 
 - Everything is stored in the app's folder:
   - `config.json`: your Canvas URL, **API token**, feed links, semester dates, course names and colors, and themes.
-  - `data/`: your checkmarks, notes, hidden items, your own assignments, logged time, and a cache of what was synced.
+  - `data/`: your checkmarks, notes, hidden items, your own assignments, logged time, past semesters (`data/semesters.json`), and a cache of what was synced.
 - Both are in `.gitignore`, so Git never uploads them. **Don't share `config.json`**: the token gives access to your Canvas account, and feed links are usually private.
 - The app only accepts connections from your own computer (`127.0.0.1`), so no one else on your network can open it.
 - To back up your data, copy `config.json` and the `data` folder. To remove the app, delete the folder and the shortcut (Windows: the Desktop shortcut; macOS: **Assignment Manager** in your home folder's Applications and its Desktop link; Linux: `~/.local/share/applications/assignment-manager.desktop` and the Desktop launcher), and delete the token in Canvas (**Account → Settings → Approved Integrations**).

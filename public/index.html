@@ -200,6 +200,25 @@
       </form>
     </dialog>
 
+    <!-- Start a new semester: the current one's time is saved as a read-only past semester -->
+    <dialog id="semesterDialog">
+      <form method="dialog" class="dialog-body" id="semesterForm" novalidate>
+        <h2>Start a new semester</h2>
+        <small id="semesterSummary"></small>
+        <label>Name for the semester you’re finishing<input name="name" maxlength="60" autocomplete="off" /></label>
+        <div class="row">
+          <label>New start<input name="nextStart" type="date" /></label>
+          <label>New end<input name="nextEnd" type="date" /></label>
+        </div>
+        <small id="newSemesterError" class="warning" role="alert" hidden></small>
+        <div class="dialog-actions">
+          <div class="spacer"></div>
+          <button type="button" data-close>Cancel</button>
+          <button value="save" class="primary">Start semester</button>
+        </div>
+      </form>
+    </dialog>
+
     <!-- Settings -->
     <dialog id="settingsDialog">
       <form method="dialog" class="dialog-body" id="settingsForm">
@@ -244,6 +263,7 @@
             <label>End<input name="semesterEnd" type="date" /></label>
           </div>
           <small id="semesterError" class="warning" role="alert" hidden></small>
+          <div><button type="button" id="newSemesterBtn">Start a new semester…</button></div>
         </fieldset>
 
         <div class="dialog-actions">

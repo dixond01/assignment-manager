@@ -17,6 +17,7 @@ const DATA_DIR = path.join(ROOT, 'data');
 const CONFIG_PATH = path.join(ROOT, 'config.json');
 const STATE_PATH = path.join(DATA_DIR, 'state.json');
 const CACHE_PATH = path.join(DATA_DIR, 'cache.json');
+const SEMESTERS_PATH = path.join(DATA_DIR, 'semesters.json'); // past semesters, read-only once saved
 const DESKTOP_ICON_PATH = path.join(DATA_DIR, 'desktop-icon.json');
 const STALE_MS = 60 * 60 * 1000; // auto-refresh sources older than an hour
 const MAX_SAVED_COLORS = 24;
@@ -55,6 +56,7 @@ function writeJson(file, value) {
 const loadConfig = () => ({ ...structuredClone(DEFAULT_CONFIG), ...readJson(CONFIG_PATH, {}) });
 const loadState = () => ({ items: {}, manual: [], timeLog: [], weekCounts: {}, ...readJson(STATE_PATH, {}) });
 const loadCache = () => ({ sources: {}, ...readJson(CACHE_PATH, {}) });
+const loadSemesters = () => ({ semesters: [], ...readJson(SEMESTERS_PATH, {}) });
 
 // ---------- iCal parsing ----------
 
@@ -330,10 +332,118 @@ function buildResponse(cache) {
     timeLog,
     weekCounts,
     semester: { start: config.semesterStart, end: config.semesterEnd },
+    pastSemesters: loadSemesters().semesters.map(pastSemesterForClient),
     sources: Object.fromEntries(
       Object.entries(cache.sources).map(([name, s]) => [name, { fetchedAt: s.fetchedAt, error: s.error, count: s.items.length }]),
     ),
     configured: Object.keys(activeSources(config)).length > 0,
+  };
+}
+
+// ---------- past semesters ----------
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const shiftDateKey = (key, days) => {
+  const [y, m, d] = key.split('-').map(Number);
+  return localDateKey(new Date(y, m - 1, d + days));
+};
+
+// Starting a new semester moves the current one's time into data/semesters.json, where it stays as it
+// was: time entries dated before the new start (all of them without one), their weeks' count overrides,
+// the courses' names and colors as they were, and the title and due date of each assignment time was
+// logged for. The old semester's assignments themselves aren't kept (past semesters never sync); their
+// checkmarks, notes and hidden flags are dropped, and manual items due before the new start go too.
+// Returns the saved semester, or null when there was no time to save (only the dates change then).
+function startNewSemester({ name, nextStart, nextEnd }) {
+  const config = loadConfig();
+  const state = loadState();
+  const cache = loadCache();
+  const today = localDateKey(new Date());
+  const isOld = (dateKey) => !nextStart || dateKey < nextStart;
+  const dueKey = (due) => localDateKey(new Date(due));
+
+  const moving = state.timeLog.filter((t) => isOld(t.date));
+  let saved = null;
+  if (moving.length) {
+    const dates = moving.map((t) => t.date).sort();
+    const start = config.semesterStart || dates[0];
+    // Its own dates, so its averages stay what they were (entries outside them are still kept), but it
+    // ends no later than the day before the new start or today.
+    let end = config.semesterEnd || dates.at(-1);
+    if (nextStart && end >= nextStart) end = shiftDateKey(nextStart, -1);
+    if (end > today) end = today;
+    if (end < start) end = start;
+
+    const knownItems = new Map([...Object.values(cache.sources).flatMap((s) => s.items), ...state.manual].map((i) => [i.id, i]));
+    const courses = {};
+    const assignments = {};
+    for (const t of moving) {
+      courses[t.course] ||= { name: config.courseNames[t.course] || t.course, color: config.courseColors[t.course] || null };
+      if (t.itemId && !assignments[t.itemId]) {
+        const item = knownItems.get(t.itemId);
+        assignments[t.itemId] = { title: item?.title || t.itemTitle || 'Assignment', course: item?.course || t.course, due: item?.due || null };
+        courses[assignments[t.itemId].course] ||= {
+          name: config.courseNames[assignments[t.itemId].course] || assignments[t.itemId].course,
+          color: config.courseColors[assignments[t.itemId].course] || null,
+        };
+      }
+    }
+    const weekCounts = Object.fromEntries(Object.entries(state.weekCounts).filter(([week]) => isOld(week)));
+    saved = {
+      id: `semester:${crypto.randomUUID()}`,
+      name,
+      start,
+      end,
+      savedAt: new Date().toISOString(),
+      courses,
+      assignments,
+      timeLog: moving,
+      weekCounts,
+    };
+    // The past semester is written first, so its time is never only in memory.
+    const archive = loadSemesters();
+    archive.semesters.push(saved);
+    writeJson(SEMESTERS_PATH, archive);
+  }
+
+  state.timeLog = state.timeLog.filter((t) => !isOld(t.date));
+  state.weekCounts = Object.fromEntries(Object.entries(state.weekCounts).filter(([week]) => !isOld(week)));
+  const oldItems = [...Object.values(cache.sources).flatMap((s) => s.items), ...state.manual].filter((i) => i.due && isOld(dueKey(i.due)));
+  for (const item of oldItems) delete state.items[item.id];
+  state.manual = state.manual.filter((m) => !m.due || !isOld(dueKey(m.due)));
+  writeJson(STATE_PATH, state);
+
+  config.semesterStart = nextStart;
+  config.semesterEnd = nextEnd;
+  writeJson(CONFIG_PATH, config);
+  return saved;
+}
+
+// A past semester as the browser shows it: courses by the names and colors they had then.
+function pastSemesterForClient(semester) {
+  const display = (original) => semester.courses[original]?.name || original;
+  const color = (original) => semester.courses[original]?.color || null;
+  const weekCounts = {};
+  for (const [week, byCourse] of Object.entries(semester.weekCounts || {})) {
+    weekCounts[week] = {};
+    for (const [course, count] of Object.entries(byCourse)) weekCounts[week][display(course)] = count;
+  }
+  return {
+    id: semester.id,
+    name: semester.name,
+    start: semester.start,
+    end: semester.end,
+    savedAt: semester.savedAt,
+    timeLog: semester.timeLog.map((t) => ({ ...t, courseOriginal: t.course, course: display(t.course), courseColor: color(t.course) })),
+    weekCounts,
+    items: Object.entries(semester.assignments || {}).map(([id, a]) => ({
+      id,
+      title: a.title,
+      due: a.due,
+      courseOriginal: a.course,
+      course: display(a.course),
+      courseColor: color(a.course),
+    })),
   };
 }
 
@@ -713,6 +823,21 @@ async function handleApi(req, res, url) {
     }
     writeJson(STATE_PATH, state);
     return send(res, 200, { entries: saved });
+  }
+
+  // Save the current semester's time as a past semester and start the next one:
+  // { name, nextStart: 'YYYY-MM-DD' | '', nextEnd: 'YYYY-MM-DD' | '' }.
+  if (pathname === '/api/semesters' && method === 'POST') {
+    const body = await readBody(req);
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 60) : '';
+    const nextStart = typeof body.nextStart === 'string' ? body.nextStart.trim() : '';
+    const nextEnd = typeof body.nextEnd === 'string' ? body.nextEnd.trim() : '';
+    if ((nextStart && !DATE_RE.test(nextStart)) || (nextEnd && !DATE_RE.test(nextEnd))) return send(res, 400, { error: 'Those dates aren’t valid.' });
+    if (nextStart && nextEnd && nextEnd < nextStart) return send(res, 400, { error: 'The new semester’s end date is before its start date.' });
+    // A name is needed only when there's time to save.
+    if (!name && loadState().timeLog.some((t) => !nextStart || t.date < nextStart)) return send(res, 400, { error: 'Name the semester you’re finishing.' });
+    const saved = startNewSemester({ name, nextStart, nextEnd });
+    return send(res, 200, { saved: saved && { id: saved.id, name: saved.name, entries: saved.timeLog.length } });
   }
 
   send(res, 404, { error: 'Not found' });
